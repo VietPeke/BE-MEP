@@ -108,7 +108,7 @@ namespace MEP_Management_System.Services
                         ? 0
                         : (i.UnitPrice ?? 0),
                     UnitPrice = i.UnitPrice,
-                    UnitName = i.BranchProduct?.Product?.BaseUnit
+                    UnitName = i.UnitName ?? i.BranchProduct?.Product?.BaseUnit
                 }).ToList() ?? new List<InwardInventoryItemResponseDto>()
             };
         }
