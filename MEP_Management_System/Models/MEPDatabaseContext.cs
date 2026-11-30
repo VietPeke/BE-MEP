@@ -64,6 +64,8 @@ public virtual DbSet<Customer> Customers { get; set; }
 
     public virtual DbSet<WarrantyTicket> WarrantyTickets { get; set; }
 
+    public virtual DbSet<WarrantyLotAllocation> WarrantyLotAllocations { get; set; }
+
     public virtual DbSet<Role> Roles { get; set; }
 
     public virtual DbSet<StaffAssignment> StaffAssignments { get; set; }
@@ -878,6 +880,13 @@ public virtual DbSet<SupplierPayment> SupplierPayments { get; set; }
             entity.Property(e => e.SalesChannelLinked)
                 .HasDefaultValue((short)1)
                 .HasColumnName("sales_channel_linked");
+            entity.Property(e => e.WarrantyPeriod)
+                .HasDefaultValue(12)
+                .HasColumnName("warranty_period");
+            entity.Property(e => e.WarrantyUnit)
+                .HasMaxLength(10)
+                .HasDefaultValue("MONTH")
+                .HasColumnName("warranty_unit");
             entity.Property(e => e.Status)
                 .HasDefaultValue((short)1)
                 .HasColumnName("status");
@@ -1056,6 +1065,14 @@ public virtual DbSet<SupplierPayment> SupplierPayments { get; set; }
             entity.Property(e => e.Quantity)
                 .HasPrecision(10, 2)
                 .HasColumnName("quantity");
+            entity.Property(e => e.ConversionRate)
+                .HasPrecision(10, 2)
+                .HasDefaultValue(1m)
+                .HasColumnName("conversion_rate");
+            entity.Property(e => e.BaseQuantity)
+                .HasPrecision(10, 2)
+                .HasDefaultValue(0m)
+                .HasColumnName("base_quantity");
             entity.Property(e => e.ReturnOrderId).HasColumnName("return_order_id");
             entity.Property(e => e.RefundAmount)
                 .HasPrecision(15, 2)
@@ -1089,6 +1106,14 @@ public virtual DbSet<SupplierPayment> SupplierPayments { get; set; }
             entity.Property(e => e.Quantity)
                 .HasPrecision(10, 2)
                 .HasColumnName("quantity");
+            entity.Property(e => e.ConversionRate)
+                .HasPrecision(10, 2)
+                .HasDefaultValue(1m)
+                .HasColumnName("conversion_rate");
+            entity.Property(e => e.BaseQuantity)
+                .HasPrecision(10, 2)
+                .HasDefaultValue(0m)
+                .HasColumnName("base_quantity");
             entity.Property(e => e.SupplierId).HasColumnName("supplier_id");
             entity.Property(e => e.Status)
                 .HasMaxLength(50)
@@ -1112,6 +1137,37 @@ public virtual DbSet<SupplierPayment> SupplierPayments { get; set; }
                 .HasForeignKey(d => d.SupplierId)
                 .OnDelete(DeleteBehavior.SetNull)
                 .HasConstraintName("warranty_tickets_supplier_id_fkey");
+        });
+
+        modelBuilder.Entity<WarrantyLotAllocation>(entity =>
+        {
+            entity.HasKey(e => e.AllocationId).HasName("warranty_lot_allocations_pkey");
+
+            entity.ToTable("warranty_lot_allocations");
+
+            entity.Property(e => e.AllocationId)
+                .HasDefaultValueSql("uuid_generate_v4()")
+                .HasColumnName("allocation_id");
+            entity.Property(e => e.WarrantyTicketId).HasColumnName("warranty_ticket_id");
+            entity.Property(e => e.TicketItemId).HasColumnName("ticket_item_id");
+            entity.Property(e => e.AllocateQty)
+                .HasPrecision(15, 2)
+                .HasColumnName("allocate_qty");
+            entity.Property(e => e.CreatedAt).HasColumnName("created_at");
+            entity.Property(e => e.CreatedBy).HasColumnName("created_by");
+
+            entity.HasOne(d => d.WarrantyTicket).WithMany()
+                .HasForeignKey(d => d.WarrantyTicketId)
+                .OnDelete(DeleteBehavior.Cascade)
+                .HasConstraintName("warranty_lot_allocations_warranty_ticket_id_fkey");
+
+            entity.HasOne(d => d.StockTicketItem).WithMany()
+                .HasForeignKey(d => d.TicketItemId)
+                .OnDelete(DeleteBehavior.Cascade)
+                .HasConstraintName("warranty_lot_allocations_ticket_item_id_fkey");
+
+            entity.HasIndex(d => d.WarrantyTicketId);
+            entity.HasIndex(d => d.TicketItemId);
         });
 
         modelBuilder.Entity<ReturnOrder>(entity =>
@@ -1323,6 +1379,19 @@ public virtual DbSet<SupplierPayment> SupplierPayments { get; set; }
             entity.Property(e => e.UnitPrice)
                 .HasPrecision(15, 2)
                 .HasColumnName("unit_price");
+            entity.Property(e => e.WarrantyPeriod)
+                .HasDefaultValue(0)
+                .HasColumnName("warranty_period");
+            entity.Property(e => e.WarrantyUnit)
+                .HasMaxLength(10)
+                .HasDefaultValue("MONTH")
+                .HasColumnName("warranty_unit");
+            entity.Property(e => e.WarrantyExpiryDate)
+                .HasColumnName("warranty_expiry_date");
+            entity.Property(e => e.ClaimedWarrantyQty)
+                .HasPrecision(15, 2)
+                .HasDefaultValue(0m)
+                .HasColumnName("claimed_warranty_qty");
 
             entity.HasOne(d => d.BranchProduct).WithMany(p => p.StockTicketItems)
                 .HasForeignKey(d => d.BranchProductId)

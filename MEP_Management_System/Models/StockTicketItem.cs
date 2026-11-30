@@ -25,6 +25,22 @@ public partial class StockTicketItem
     /// <summary>FK tới dòng hàng của phiếu nhập gốc (dùng khi xuất trả NCC).</summary>
     public Guid? InwardTicketItemId { get; set; }
 
+    /// <summary>Thời hạn bảo hành (số lượng). 0 = không bảo hành.</summary>
+    public int WarrantyPeriod { get; set; }
+
+    /// <summary>Đơn vị bảo hành: DAY, MONTH, YEAR.</summary>
+    public string WarrantyUnit { get; set; } = "MONTH";
+
+    /// <summary>Ngày hết hạn bảo hành = ImportDate + WarrantyPeriod theo WarrantyUnit.</summary>
+    public DateTime? WarrantyExpiryDate { get; set; }
+
+    /// <summary>
+    /// Tích lũy SL đã gửi bảo hành NCC từ lô này (default 0).
+    /// Cập nhật bằng atomic conditional UPDATE để tránh race condition.
+    /// SL_Con_BH_NCC = Discrepancy - ClaimedWarrantyQty.
+    /// </summary>
+    public decimal ClaimedWarrantyQty { get; set; }
+
     public virtual BranchProduct BranchProduct { get; set; } = null!;
 
     public virtual StockTicket StockTicket { get; set; } = null!;
