@@ -43,9 +43,8 @@ public class ProductsController : ControllerBase
             AvailableStock = b.AvailableStock,
             ImageUrl = b.Product?.MediaResources?.Where(m => m.IsPrimary == 1).Select(m => m.MediaUrl).FirstOrDefault(),
             ProductStatus = b.Product?.Status == 1 ? "active" : "inactive",
-            DirectSale = b.DirectSale == 1,
             ConversionUnits = b.Product?.ProductConversionUnits
-                ?.Where(u => u.DirectSale == 1)
+                ?.Where(u => u.DirectSale == 1 || u.DirectSale == null)
                 .Select(u => new ConversionUnitDto
                 {
                     ConversionId = u.ConversionId,
@@ -62,15 +61,14 @@ public class ProductsController : ControllerBase
     {
         var branchId = GetBranchId();
 
-        // Hiển thị sản phẩm nếu: (IsActive=1) HOẶC (có ít nhất 1 đơn vị quy đổi được phép bán)
+        // Query with Include for related data
         IQueryable<BranchProduct> query = _context.BranchProducts
             .AsNoTracking()
             .Include(b => b.Product)
             .ThenInclude(p => p!.ProductConversionUnits)
             .Include(b => b.Product)
             .ThenInclude(p => p!.MediaResources)
-            .Where(b => b.BranchId == branchId && b.Product != null && (b.Product.BranchId == null || b.Product.BranchId == branchId))
-            .Where(b => b.IsActive == 1 || b.Product!.ProductConversionUnits.Any(u => u.DirectSale == 1));
+            .Where(b => b.BranchId == branchId && b.IsActive == 1 && b.Product != null && b.Product.Status == 1 && (b.Product.BranchId == null || b.Product.BranchId == branchId));
 
         if (!string.IsNullOrWhiteSpace(search))
         {

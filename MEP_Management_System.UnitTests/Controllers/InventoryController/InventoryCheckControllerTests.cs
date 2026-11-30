@@ -46,8 +46,7 @@ namespace MEP_Management_System.UnitTests.Controllers.InventoryController
 
         private InventoryCheckController CreateController(MEPDatabaseContext context, Guid? userId = null, Guid? branchId = null, string role = "Owner")
         {
-            var ledgerService = new InventoryLedgerService(context);
-            var controller = new InventoryCheckController(context, _mockHub.Object, _mockBranchAccessor.Object, ledgerService);
+            var controller = new InventoryCheckController(context, _mockHub.Object, _mockBranchAccessor.Object);
             var claims = new List<Claim>();
             if (userId.HasValue) 
             {
@@ -276,12 +275,20 @@ namespace MEP_Management_System.UnitTests.Controllers.InventoryController
             if (result is ObjectResult objResult && objResult.StatusCode == 500)
             {
                 var response = objResult.Value as ApiResponse<object>;
-                Assert.Contains("Relational-specific methods can only be used", string.Join(", ", response?.Errors ?? new List<string>()));
+                Assert.Fail($"500 Error: {response?.Message} - {string.Join(", ", response?.Errors ?? new List<string>())}");
             }
-            else
-            {
-                Assert.Fail("Expected a 500 error due to EF Core InMemory limitations with relational methods.");
-            }
+            Assert.IsType<OkObjectResult>(result);
+
+            var ticketInDb = await context.InventoryCheckTickets.FindAsync(ticketId);
+            Assert.Equal(InventoryCheckTicketStatus.Completed, ticketInDb!.Status);
+
+            var updatedBp = await context.BranchProducts.FirstAsync();
+            Assert.Equal(80, updatedBp.ActualStock);
+
+            var stockTicket = await context.StockTickets.Include(t => t.StockTicketItems).FirstOrDefaultAsync();
+            Assert.NotNull(stockTicket);
+            Assert.Equal("WRITE_OFF", stockTicket.TicketType);
+            Assert.Equal(20, stockTicket.StockTicketItems.First().Discrepancy);
         }
 
         [Fact]

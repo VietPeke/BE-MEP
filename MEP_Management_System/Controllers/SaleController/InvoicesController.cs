@@ -148,7 +148,7 @@ public class InvoicesController : ControllerBase
             if (invoice.Payments != null && invoice.Payments.Any())
             {
                 dto.PaymentMethod = invoice.Payments.Count > 1
-                    ? "Combined"
+                    ? "[" + string.Join(",", invoice.Payments.Select(p => $"{{\"method\":\"{p.Method}\",\"amount\":{p.Amount.ToString(System.Globalization.CultureInfo.InvariantCulture)}}}")) + "]" 
                     : invoice.Payments.First().Method.ToString();
             }
             return dto;
@@ -300,9 +300,7 @@ public class InvoicesController : ControllerBase
                 return BadRequest(ApiErrorResponse.Create("MSG-59", $"Đơn vị '{request.SelectedUnit}' không hợp lệ cho sản phẩm này"));
 
             convertValue = convUnit.ConvertValue;
-            // Chỉ dùng giá từ DB nếu frontend không gửi UnitPrice
-            if (request.UnitPrice == null)
-                unitPrice = convUnit.Price;
+            unitPrice = convUnit.Price; // Giá của đơn vị quy đổi
         }
 
         // Tính actual quantity (đã quy đổi về BaseUnit)
@@ -324,15 +322,16 @@ public class InvoicesController : ControllerBase
                 return BadRequest(ApiErrorResponse.Create("MSG-59", $"Insufficient stock. Available: {currentStock} {bp.Product.BaseUnit}"));
             }
 
-            // Validate floor price cho đơn vị cơ bản (không áp dụng cho đơn vị quy đổi)
-            var isBaseUnit = string.IsNullOrEmpty(request.SelectedUnit) || request.SelectedUnit == bp.Product.BaseUnit;
-            if (isBaseUnit)
+            // Validate floor price with proper unit conversion scaling
+            // effectiveCost = costPrice * convertValue / baseConvertValue
+            var baseConvUnit = bp.Product.ProductConversionUnits.FirstOrDefault(u => u.UnitName == bp.Product.BaseUnit);
+            var baseConvertValue = baseConvUnit?.ConvertValue ?? 1m;
+            var effectiveCost = bp.CostPrice * convertValue / baseConvertValue;
+
+            if (unitPrice < effectiveCost)
             {
-                if (unitPrice < bp.CostPrice)
-                {
-                    await transaction.RollbackAsync();
-                    return BadRequest(ApiErrorResponse.Create("MSG-63", "Giá bán không được thấp hơn giá sàn."));
-                }
+                await transaction.RollbackAsync();
+                return BadRequest(ApiErrorResponse.Create("MSG-63", "Giá bán không được thấp hơn giá sàn."));
             }
 
             var existingItem = invoice.InvoiceItems
@@ -351,8 +350,7 @@ public class InvoicesController : ControllerBase
                     Quantity = request.Quantity,
                     SellPrice = unitPrice,
                     SelectedUnit = selectedUnit,
-                    ConvertValue = convertValue,
-                    UnitName = bp.Product?.BaseUnit ?? "" // Snapshot tên đơn vị cơ bản
+                    ConvertValue = convertValue
                 };
                 _context.InvoiceItems.Add(item);
                 invoice.InvoiceItems.Add(item);
@@ -615,7 +613,7 @@ public class InvoicesController : ControllerBase
         if (invoice.Payments != null && invoice.Payments.Any())
         {
             dto.PaymentMethod = invoice.Payments.Count > 1
-                ? "Combined"
+                ? "[" + string.Join(",", invoice.Payments.Select(p => $"{{\"method\":\"{p.Method}\",\"amount\":{p.Amount.ToString(System.Globalization.CultureInfo.InvariantCulture)}}}")) + "]" 
                 : invoice.Payments.First().Method.ToString();
         }
 

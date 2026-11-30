@@ -574,9 +574,6 @@ namespace MEP_Management_System.Controllers.InventoryController
                     product.CreatedAt = currentLocalTime;
                     product.CreatedBy = currentUserId;
                     product.BranchId = branchId;
-                    // Tự động active nếu có đơn vị được phép bán
-                    var hasSellable = dto.DirectSale == true || (dto.ConversionUnits != null && dto.ConversionUnits.Any(u => u.DirectSale == true));
-                    product.Status = hasSellable ? (short)1 : (short)0;
 
                     product.ProductConversionUnits = new List<ProductConversionUnit>();
                     product.BranchProducts = new List<BranchProduct>();
@@ -664,8 +661,7 @@ namespace MEP_Management_System.Controllers.InventoryController
                         CostPrice = dto.CostPrice,
                         SellPrice = dto.SalePrice,
                         DirectSale = (short?)(dto.DirectSale ? 1 : 0),
-                        // Tự động kích hoạt nếu có đơn vị được phép bán
-                        IsActive = (short)(dto.DirectSale == true || (dto.ConversionUnits != null && dto.ConversionUnits.Any(u => u.DirectSale == true)) ? 1 : 0),
+                        IsActive = 0,
                         Product = null!
                     };
                     _context.BranchProducts.Add(branchProduct);
@@ -1014,6 +1010,23 @@ namespace MEP_Management_System.Controllers.InventoryController
                     return BadRequest(new ApiResponse<object> { Success = false, Message = "Product code already exists in this branch", Errors = new() { $"Code '{dto.ProductCode}' exists" } });
                 }
 
+                // UOM: Không cho sửa BaseUnit khi sản phẩm đã có giao dịch
+                if (bp.Product.BaseUnit != dto.Unit)
+                {
+                    var hasTransaction = await _context.InvoiceItems
+                        .AnyAsync(ii => ii.BranchProduct != null && ii.BranchProduct.ProductId == id);
+
+                    if (hasTransaction)
+                    {
+                        return BadRequest(new ApiResponse<object>
+                        {
+                            Success = false,
+                            Message = "Không thể thay đổi đơn vị cơ bản khi sản phẩm đã có giao dịch.",
+                            Errors = new() { "Sản phẩm đã xuất hiện trong hóa đơn. Không thể thay đổi BaseUnit." }
+                        });
+                    }
+                }
+
                 var currentLocalTime = DateTime.SpecifyKind(DateTime.UtcNow, DateTimeKind.Unspecified);
 
                 Guid? currentUserId = GetUserInfo();
@@ -1062,28 +1075,6 @@ namespace MEP_Management_System.Controllers.InventoryController
                     bp.CostPrice = dto.CostPrice;
                     bp.SellPrice = dto.SalePrice;
                     bp.DirectSale = (short?)(dto.DirectSale ? 1 : 0);
-
-                    // Tự động đồng bộ trạng thái Hoạt động với trạng thái bán của các đơn vị
-                    var hasAnySellableUnit = dto.DirectSale == true
-                        || (dto.ConversionUnits != null && dto.ConversionUnits.Any(u => u.DirectSale == true));
-                    if (hasAnySellableUnit)
-                    {
-                        // Có ít nhất 1 đơn vị được bán → BẬT Hoạt động
-                        if (bp.IsActive != 1)
-                        {
-                            bp.IsActive = 1;
-                            if (bp.Product != null) bp.Product.Status = 1;
-                        }
-                    }
-                    else
-                    {
-                        // TẤT CẢ các đơn vị đều không được bán → TẮT Hoạt động
-                        if (bp.IsActive != 0)
-                        {
-                            bp.IsActive = 0;
-                            if (bp.Product != null) bp.Product.Status = 0;
-                        }
-                    }
 
                     _context.BranchProducts.Update(bp);
 
@@ -1290,31 +1281,7 @@ namespace MEP_Management_System.Controllers.InventoryController
 
                 short statusVal = isActive ? (short)1 : (short)0;
                 bp.IsActive = statusVal;
-                if (isActive)
-                {
-                    // Khi bật Hoạt động, nếu chưa có đơn vị nào được bán thì tự động bật DirectSale
-                    if (bp.DirectSale != 1)
-                    {
-                        var hasAnySellableUnit = await _context.ProductConversionUnits
-                            .AnyAsync(u => u.ProductId == bp.ProductId && u.DirectSale == 1);
-                        if (!hasAnySellableUnit)
-                        {
-                            bp.DirectSale = 1;
-                        }
-                    }
-                }
-                else
-                {
-                    // Khi tắt Hoạt động, tắt tất cả đơn vị bán
-                    bp.DirectSale = 0;
-                    var conversionUnits = await _context.ProductConversionUnits
-                        .Where(u => u.ProductId == bp.ProductId && u.DirectSale == 1)
-                        .ToListAsync();
-                    foreach (var cu in conversionUnits)
-                    {
-                        cu.DirectSale = 0;
-                    }
-                }
+                bp.DirectSale = statusVal;
 
                 if (bp.Product != null)
                 {
@@ -1395,29 +1362,7 @@ namespace MEP_Management_System.Controllers.InventoryController
                 {
                     short statusVal = request.IsActive ? (short)1 : (short)0;
                     bp.IsActive = statusVal;
-                    if (request.IsActive)
-                    {
-                        if (bp.DirectSale != 1)
-                        {
-                            var hasAnySellableUnit = await _context.ProductConversionUnits
-                                .AnyAsync(u => u.ProductId == bp.ProductId && u.DirectSale == 1);
-                            if (!hasAnySellableUnit)
-                            {
-                                bp.DirectSale = 1;
-                            }
-                        }
-                    }
-                    else
-                    {
-                        bp.DirectSale = 0;
-                        var conversionUnits = await _context.ProductConversionUnits
-                            .Where(u => u.ProductId == bp.ProductId && u.DirectSale == 1)
-                            .ToListAsync();
-                        foreach (var cu in conversionUnits)
-                        {
-                            cu.DirectSale = 0;
-                        }
-                    }
+                    bp.DirectSale = statusVal;
 
                     if (bp.Product != null)
                     {
@@ -1540,7 +1485,7 @@ namespace MEP_Management_System.Controllers.InventoryController
                 Images = p.MediaResources.Select(m => m.MediaUrl).ToList(),
 
                 // Sales & Status
-                DirectSale = bp.DirectSale == 1,
+                DirectSale = bp.DirectSale == 1 || bp.DirectSale == null,
                 SalesChannelLinked = p.SalesChannelLinked == 1,
                 IsActive = bp.IsActive == 1,
 
@@ -1603,11 +1548,10 @@ namespace MEP_Management_System.Controllers.InventoryController
                 }
 
                 var productGroupings = await _context.BranchProducts
+                    .Include(bp => bp.Product)
                     .Where(bp => bp.BranchId == branchId && bp.Product.CategoryName != null && bp.Product.CategoryName != "")
                     .Where(bp => bp.IsActive != -1 && (bp.Product.Status == null || bp.Product.Status != -1) && (bp.Product.BranchId == null || bp.Product.BranchId == branchId))
-                    .Select(bp => new { bp.ProductId, bp.Product.CategoryName })
-                    .Distinct()
-                    .GroupBy(x => x.CategoryName)
+                    .GroupBy(bp => bp.Product.CategoryName)
                     .Select(g => new { Name = g.Key!, Count = g.Count() })
                     .ToListAsync();
 
@@ -1677,11 +1621,10 @@ namespace MEP_Management_System.Controllers.InventoryController
                 }
 
                 var productGroupings = await _context.BranchProducts
+                    .Include(bp => bp.Product)
                     .Where(bp => bp.BranchId == branchId && bp.Product.BrandName != null && bp.Product.BrandName != "")
                     .Where(bp => bp.IsActive != -1 && (bp.Product.Status == null || bp.Product.Status != -1) && (bp.Product.BranchId == null || bp.Product.BranchId == branchId))
-                    .Select(bp => new { bp.ProductId, bp.Product.BrandName })
-                    .Distinct()
-                    .GroupBy(x => x.BrandName)
+                    .GroupBy(bp => bp.Product.BrandName)
                     .Select(g => new { Name = g.Key!, Count = g.Count() })
                     .ToListAsync();
 
@@ -1910,15 +1853,10 @@ namespace MEP_Management_System.Controllers.InventoryController
                 var newName = dto.NewName.Trim();
                 var oldName = dto.OldName.Trim();
 
-                var affectedProductIds = await _context.BranchProducts
+                var affectedProducts = await _context.BranchProducts
+                    .Include(bp => bp.Product)
                     .Where(bp => bp.BranchId == branchId && bp.Product.CategoryName != null && bp.Product.CategoryName.ToLower() == oldName.ToLower())
-                    .Where(bp => bp.IsActive != -1 && (bp.Product.Status == null || bp.Product.Status != -1) && (bp.Product.BranchId == null || bp.Product.BranchId == branchId))
-                    .Select(bp => bp.ProductId)
-                    .Distinct()
-                    .ToListAsync();
-
-                var affectedProducts = await _context.Products
-                    .Where(p => affectedProductIds.Contains(p.ProductId))
+                    .Select(bp => bp.Product)
                     .ToListAsync();
 
                 var tax = await _context.ProductTaxonomies
@@ -2057,15 +1995,10 @@ namespace MEP_Management_System.Controllers.InventoryController
                 var newName = dto.NewName.Trim();
                 var oldName = dto.OldName.Trim();
 
-                var affectedProductIds = await _context.BranchProducts
+                var affectedProducts = await _context.BranchProducts
+                    .Include(bp => bp.Product)
                     .Where(bp => bp.BranchId == branchId && bp.Product.BrandName != null && bp.Product.BrandName.ToLower() == oldName.ToLower())
-                    .Where(bp => bp.IsActive != -1 && (bp.Product.Status == null || bp.Product.Status != -1) && (bp.Product.BranchId == null || bp.Product.BranchId == branchId))
-                    .Select(bp => bp.ProductId)
-                    .Distinct()
-                    .ToListAsync();
-
-                var affectedProducts = await _context.Products
-                    .Where(p => affectedProductIds.Contains(p.ProductId))
+                    .Select(bp => bp.Product)
                     .ToListAsync();
 
                 var tax = await _context.ProductTaxonomies
@@ -2137,15 +2070,10 @@ namespace MEP_Management_System.Controllers.InventoryController
 
                 var trimmed = name.Trim();
 
-                var affectedProductIds = await _context.BranchProducts
+                var affectedProducts = await _context.BranchProducts
+                    .Include(bp => bp.Product)
                     .Where(bp => bp.BranchId == branchId && bp.Product.CategoryName != null && bp.Product.CategoryName.ToLower() == trimmed.ToLower())
-                    .Where(bp => bp.IsActive != -1 && (bp.Product.Status == null || bp.Product.Status != -1) && (bp.Product.BranchId == null || bp.Product.BranchId == branchId))
-                    .Select(bp => bp.ProductId)
-                    .Distinct()
-                    .ToListAsync();
-
-                var affectedProducts = await _context.Products
-                    .Where(p => affectedProductIds.Contains(p.ProductId))
+                    .Select(bp => bp.Product)
                     .ToListAsync();
 
                 var tax = await _context.ProductTaxonomies
@@ -2244,15 +2172,10 @@ namespace MEP_Management_System.Controllers.InventoryController
 
                 var trimmed = name.Trim();
 
-                var affectedProductIds = await _context.BranchProducts
+                var affectedProducts = await _context.BranchProducts
+                    .Include(bp => bp.Product)
                     .Where(bp => bp.BranchId == branchId && bp.Product.BrandName != null && bp.Product.BrandName.ToLower() == trimmed.ToLower())
-                    .Where(bp => bp.IsActive != -1 && (bp.Product.Status == null || bp.Product.Status != -1) && (bp.Product.BranchId == null || bp.Product.BranchId == branchId))
-                    .Select(bp => bp.ProductId)
-                    .Distinct()
-                    .ToListAsync();
-
-                var affectedProducts = await _context.Products
-                    .Where(p => affectedProductIds.Contains(p.ProductId))
+                    .Select(bp => bp.Product)
                     .ToListAsync();
 
                 var tax = await _context.ProductTaxonomies
