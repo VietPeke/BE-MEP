@@ -160,7 +160,7 @@ namespace MEP_Management_System.Controllers.InventoryController
                     .Include(st => st.StockTicketItems)
                         .ThenInclude(item => item.BranchProduct)
                             .ThenInclude(bp => bp.Product)
-                    .Where(st => (st.TicketType == "RETURN_SUPPLIER" || st.TicketType == "WRITE_OFF" || st.TicketType == "TRANSFER") && !(st.Notes != null && st.Notes.Contains("INVENTORY_ADJUSTMENT")))
+                    .Where(st => st.TicketType == "RETURN_SUPPLIER" || st.TicketType == "WRITE_OFF" || st.TicketType == "TRANSFER")
                     .AsQueryable();
 
                 // Lọc theo branch từ token - áp dụng cho TẤT CẢ user (bao gồm Owner)
@@ -631,7 +631,8 @@ namespace MEP_Management_System.Controllers.InventoryController
                             ActualQuantity = bp.ActualStock,
                             Discrepancy = item.Quantity,
                             UnitPrice = effectiveUnitPrice,
-                            InwardTicketItemId = item.InwardTicketItemId
+                            InwardTicketItemId = item.InwardTicketItemId,
+                            UnitName = bp.Product?.BaseUnit ?? "" // Snapshot tên đơn vị cơ bản
                         };
 
                         _context.StockTicketItems.Add(ticketItem);
@@ -1453,7 +1454,7 @@ th {{ background: #f0f0f0; }}
                     Quantity = item.Discrepancy,
                     ActualQuantity = item.ActualQuantity,
                     UnitPrice = (item.UnitPrice ?? 0) > 0 ? item.UnitPrice : (item.BranchProduct?.CostPrice ?? 0),
-                    UnitName = item.BranchProduct?.Product?.BaseUnit,
+                    UnitName = item.UnitName ?? item.BranchProduct?.Product?.BaseUnit,
                     InwardTicketItemId = item.InwardTicketItemId
                 }).ToList() ?? new()
             };
