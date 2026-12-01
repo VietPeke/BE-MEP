@@ -160,7 +160,7 @@ namespace MEP_Management_System.Controllers.InventoryController
                     .Include(st => st.StockTicketItems)
                         .ThenInclude(item => item.BranchProduct)
                             .ThenInclude(bp => bp.Product)
-                    .Where(st => st.TicketType == "RETURN_SUPPLIER" || st.TicketType == "WRITE_OFF" || st.TicketType == "TRANSFER")
+                    .Where(st => st.TicketType == "RETURN_SUPPLIER" || st.TicketType == "WRITE_OFF" || st.TicketType == "TRANSFER" || st.TicketType == "SALE")
                     .AsQueryable();
 
                 // Lọc theo branch từ token - áp dụng cho TẤT CẢ user (bao gồm Owner)
@@ -274,7 +274,7 @@ namespace MEP_Management_System.Controllers.InventoryController
                         .ThenInclude(item => item.BranchProduct)
                             .ThenInclude(bp => bp.Product)
                     .Where(st => st.StockTicketId == id &&
-                        (st.TicketType == "RETURN_SUPPLIER" || st.TicketType == "WRITE_OFF" || st.TicketType == "TRANSFER"));
+                        (st.TicketType == "RETURN_SUPPLIER" || st.TicketType == "WRITE_OFF" || st.TicketType == "TRANSFER" || st.TicketType == "SALE"));
 
                 if (!HasGlobalAccess())
                 {
@@ -1453,7 +1453,13 @@ th {{ background: #f0f0f0; }}
                     SystemQuantity = item.SystemQuantity,
                     Quantity = item.Discrepancy,
                     ActualQuantity = item.ActualQuantity,
-                    UnitPrice = (item.UnitPrice ?? 0) > 0 ? item.UnitPrice : (item.BranchProduct?.CostPrice ?? 0),
+                    // SALE = phiếu xuất bán hàng -> ghi GIÁ BÁN. Các loại xuất nội bộ/hủy/trả NCC -> GIÁ VỐN.
+                    // Ưu tiên snapshot UnitPrice lưu lúc tạo; nếu =0 thì lấy theo loại phiếu.
+                    UnitPrice = (item.UnitPrice ?? 0) > 0
+                        ? item.UnitPrice
+                        : (stockTicket.TicketType == "SALE"
+                            ? (item.BranchProduct?.SellPrice ?? 0)
+                            : (item.BranchProduct?.CostPrice ?? 0)),
                     UnitName = item.UnitName ?? item.BranchProduct?.Product?.BaseUnit,
                     InwardTicketItemId = item.InwardTicketItemId
                 }).ToList() ?? new()
