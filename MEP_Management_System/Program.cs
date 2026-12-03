@@ -4,7 +4,6 @@ using MEP_Management_System.Hubs;
 using MEP_Management_System.Middleware;
 using MEP_Management_System.Models;
 using MEP_Management_System.Services;
-using MEP_Management_System.Services.Email;
 using MEP_Management_System.Services.InventoryService;
 using MEP_Management_System.Services.InventoryServices;
 using InventoryServices = MEP_Management_System.Services.InventoryServices;
@@ -100,8 +99,6 @@ builder.Services.AddScoped<IPrintingService, PrintingService>();
 builder.Services.AddScoped<IPaymentService, PaymentService>();
 builder.Services.AddSingleton<MEP_Management_System.Services.Chatbot.ChatbotRateLimiter>();
 builder.Services.AddScoped<IChatbotService, ChatbotService>();
-builder.Services.Configure<EmailSettings>(builder.Configuration.GetSection("EmailSettings"));
-builder.Services.AddTransient<IEmailService, EmailService>();
 
 // Admin Services
 builder.Services.AddScoped<IAdminAccountService, AdminAccountService>();
