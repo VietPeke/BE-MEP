@@ -240,10 +240,19 @@ builder.Services.AddCors(options =>
 {
     options.AddPolicy("AllowFrontend", policy =>
     {
-        policy.WithOrigins(
+        // Đọc danh sách origin từ config (env AllowedOrigins__0..N trên Render/VPS).
+        // QUY TẮC (bài học #21/#24 DEPLOY.md): KHÔNG được revert sang hardcoded list —
+        // muốn thêm domain FE chỉ cần set env, không sửa code.
+        var configuredOrigins = builder.Configuration.GetSection("AllowedOrigins").Get<string[]>();
+        var origins = (configuredOrigins != null && configuredOrigins.Length > 0)
+            ? configuredOrigins
+            : new[]
+            {
                 "http://localhost:3000",
+                "https://mep-fe.vercel.app",
                 "https://mep-retail-management-system.vercel.app"
-            )
+            };
+        policy.WithOrigins(origins)
               .AllowAnyHeader()
               .AllowAnyMethod()
               .AllowCredentials();
