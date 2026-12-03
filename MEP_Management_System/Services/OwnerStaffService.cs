@@ -81,7 +81,7 @@ public class OwnerStaffService : IOwnerStaffService
     private async Task<bool> IsEmailTakenAsync(string email, Guid? excludeUserId = null)
     {
         var normalized = email.Trim().ToLower();
-        var query = _context.Users.Where(u => u.Email.ToLower() == normalized && u.Status != "DELETED");
+        var query = _context.Users.Where(u => u.Email.ToLower() == normalized);
         if (excludeUserId.HasValue)
             query = query.Where(u => u.UserId != excludeUserId.Value);
         return await query.AnyAsync();
@@ -91,7 +91,7 @@ public class OwnerStaffService : IOwnerStaffService
     {
         if (string.IsNullOrWhiteSpace(phone)) return false;
         var normalized = phone.Trim();
-        var query = _context.Users.Where(u => u.PhoneNumber == normalized && u.Status != "DELETED");
+        var query = _context.Users.Where(u => u.PhoneNumber == normalized);
         if (excludeUserId.HasValue)
             query = query.Where(u => u.UserId != excludeUserId.Value);
         return await query.AnyAsync();
@@ -102,8 +102,7 @@ public class OwnerStaffService : IOwnerStaffService
         return await _context.StaffAssignments
             .Include(sa => sa.User)
             .AnyAsync(sa => sa.BranchId == branchId &&
-                sa.User.Username.ToLower() == username.Trim().ToLower() &&
-                sa.User.Status != "DELETED" && sa.User.Status != "PERMANENT_DELETED");
+                sa.User.Username.ToLower() == username.Trim().ToLower());
     }
 
     private async Task<(List<Permission> Permissions, List<string> MissingCodes)> ValidatePermissionsAsync(
@@ -202,13 +201,13 @@ public class OwnerStaffService : IOwnerStaffService
 
         IQueryable<User> query;
 
-        if (isDeleted == true || string.Equals(view, "deleted", StringComparison.OrdinalIgnoreCase))
+        if (isDeleted == true)
         {
             query = _context.Users
                 .Include(u => u.UserPermissions).ThenInclude(up => up.Permission)
                 .Include(u => u.Roles).ThenInclude(r => r.Permissions)
                 .Where(u => staffUserIds.Contains(u.UserId)
-                    && (u.Status == "DELETED" || u.Status == "PERMANENT_DELETED" || u.FullName.EndsWith("(Đã xóa)") || u.Email.StartsWith("deleted_") || u.Email.StartsWith("del_") || u.Email.EndsWith("@mep.deleted"))
+                    && u.Status == "DELETED"
                     && u.UserId != ownerId
                     && !u.Roles.Any(r => r.RoleName == "Admin" || r.RoleName == "Owner"));
         }
@@ -219,12 +218,6 @@ public class OwnerStaffService : IOwnerStaffService
                 .Include(u => u.Roles).ThenInclude(r => r.Permissions)
                 .Where(u => staffUserIds.Contains(u.UserId)
                     && u.UserId != ownerId
-                    && u.Status != "DELETED"
-                    && u.Status != "PERMANENT_DELETED"
-                    && !u.FullName.EndsWith("(Đã xóa)")
-                    && !u.Email.StartsWith("deleted_")
-                    && !u.Email.StartsWith("del_")
-                    && !u.Email.EndsWith("@mep.deleted")
                     && !u.Roles.Any(r => r.RoleName == "Admin" || r.RoleName == "Owner"));
         }
 
@@ -806,10 +799,6 @@ public class OwnerStaffService : IOwnerStaffService
 
         staff.FullName = $"{originalName} (Đã xóa)";
         staff.Email = $"deleted_{Guid.NewGuid()}@mep.deleted";
-        var shortId = staff.UserId.ToString().Substring(0, 6);
-        var newUsername = $"del_{shortId}_{staff.Username}";
-        if (newUsername.Length > 50) newUsername = newUsername.Substring(0, 50);
-        staff.Username = newUsername;
         staff.PhoneNumber = null;
         staff.PasswordHash = "PERMANENTLY_DELETED";
         staff.Status = "PERMANENT_DELETED";

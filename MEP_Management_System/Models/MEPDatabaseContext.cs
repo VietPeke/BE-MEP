@@ -115,7 +115,7 @@ public virtual DbSet<SupplierPayment> SupplierPayments { get; set; }
         if (!optionsBuilder.IsConfigured)
         {
             // Sửa tên Database thành "mep_db" (viết liền, chữ thường, chuẩn Postgres)
-            optionsBuilder.UseNpgsql("Host=103.75.182.211;Port=5432;Database=M.E.P Database;Username=postgres;Password=Vuatrom154321@");
+            optionsBuilder.UseNpgsql("Host=103.195.237.89;Port=5432;Database=M.E.P Database;Username=postgres;Password=Vuatrom154321@");
         }
     }
     protected override void OnModelCreating(ModelBuilder modelBuilder)
@@ -837,7 +837,7 @@ public virtual DbSet<SupplierPayment> SupplierPayments { get; set; }
 
             entity.ToTable("products");
 
-            entity.HasIndex(e => new { e.ProductCode, e.BranchId }, "products_product_code_branch_id_key").IsUnique();
+            entity.HasIndex(e => e.ProductCode, "products_product_code_key").IsUnique();
 
             entity.Property(e => e.ProductId)
                 .HasDefaultValueSql("uuid_generate_v4()")
@@ -1376,23 +1376,6 @@ public virtual DbSet<SupplierPayment> SupplierPayments { get; set; }
                 .HasColumnName("cancelled_at");
             entity.Property(e => e.CancelledBy).HasColumnName("cancelled_by");
             entity.Property(e => e.CancelReason).HasMaxLength(500).HasColumnName("cancel_reason");
-            entity.Property(e => e.RecountNumber)
-                .HasDefaultValue(0)
-                .HasColumnName("recount_number");
-            entity.Property(e => e.RecountRequestedAt)
-                .HasColumnType("timestamp without time zone")
-                .HasColumnName("recount_requested_at");
-            entity.Property(e => e.RecountRequestedByUserId)
-                .HasColumnName("recount_requested_by_user_id");
-            entity.Property(e => e.RecountReason)
-                .HasMaxLength(1000)
-                .HasColumnName("recount_reason");
-            entity.Property(e => e.AssigneeUserId)
-                .HasColumnName("assignee_user_id");
-
-            entity.HasOne(d => d.AssigneeUser).WithMany()
-                .HasForeignKey(d => d.AssigneeUserId)
-                .HasConstraintName("stock_tickets_assignee_user_id_fkey");
 
             entity.HasIndex(e => e.TicketCode, "stock_tickets_ticket_code_key").IsUnique();
 
@@ -1420,11 +1403,6 @@ public virtual DbSet<SupplierPayment> SupplierPayments { get; set; }
                 .HasForeignKey(d => d.CancelledBy)
                 .OnDelete(DeleteBehavior.SetNull)
                 .HasConstraintName("stock_tickets_cancelled_by_fkey");
-
-            entity.HasOne(d => d.RecountRequestedByUser).WithMany()
-                .HasForeignKey(d => d.RecountRequestedByUserId)
-                .OnDelete(DeleteBehavior.SetNull)
-                .HasConstraintName("stock_tickets_recount_requested_by_user_id_fkey");
 
             // Self-referencing: phiếu xuất → phiếu nhập gốc
             entity.HasOne(d => d.InwardTicket).WithMany(p => p.OutwardTickets)
@@ -2233,9 +2211,9 @@ public virtual DbSet<SupplierPayment> SupplierPayments { get; set; }
             entity.Property(e => e.UpdatedBy)
                 .HasColumnName("updated_by");
 
-            entity.HasIndex(e => new { e.TypeName, e.BranchId })
+            entity.HasIndex(e => e.TypeName)
                 .IsUnique()
-                .HasDatabaseName("ix_product_attribute_types_type_name_branch_id");
+                .HasDatabaseName("ix_product_attribute_types_type_name");
         });
 
         // PRODUCT LOCATION - Vị trí lưu trữ sản phẩm

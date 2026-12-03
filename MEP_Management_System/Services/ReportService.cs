@@ -147,11 +147,11 @@ public class ReportService : IReportService
                 && st.CreatedAt < nextDate)
             .CountAsync();
 
-        // 5. Lấy phiếu xuất kho trong ngày (RETURN_SUPPLIER, WRITE_OFF, TRANSFER, SALE)
+        // 5. Lấy phiếu xuất kho trong ngày (RETURN_SUPPLIER, WRITE_OFF, TRANSFER)
         var outwardTickets = await _context.StockTickets
             .Where(st => st.BranchId == branchId.Value
                 && (st.Status == "COMPLETED" || st.Status == "Completed")
-                && (st.TicketType == "RETURN_SUPPLIER" || st.TicketType == "WRITE_OFF" || st.TicketType == "TRANSFER" || st.TicketType == "SALE")
+                && (st.TicketType == "RETURN_SUPPLIER" || st.TicketType == "WRITE_OFF" || st.TicketType == "TRANSFER")
                 && st.CreatedAt >= reportDate
                 && st.CreatedAt < nextDate)
             .CountAsync();
@@ -176,30 +176,16 @@ public class ReportService : IReportService
             paymentBreakdown.TransferAmount -= refundTransfer;
         }
 
-        // 6b. Bổ sung: Chênh lệch thu thêm từ Đổi hàng (EXCHANGE)
-        var exchangeReturns = await _context.ReturnOrders
-            .Where(r => r.Order.BranchId == branchId.Value
-                && r.ReturnType == "EXCHANGE"
-                && (r.Status == "COMPLETED" || r.Status == "Completed")
-                && r.CreatedAt >= reportDate
-                && r.CreatedAt < nextDate)
-            .ToListAsync();
-        var exchangeDeltaIn = exchangeReturns.Sum(r => r.DeltaAmount ?? 0m);
-
-        // 7. Lấy chi phí (phiếu chi tiền) trong ngày - chỉ tính CONFIRMED
-        var expenses = await _context.ExpenseVouchers
+        // 6. Lấy chi phí (phiếu chi tiền) trong ngày - chỉ tính CONFIRMED
+        var totalExpense = await _context.ExpenseVouchers
             .Where(ev => ev.BranchId == branchId.Value
                 && (ev.Status == "COMPLETED" || ev.Status == "Completed")
                 && ev.CreatedAt >= reportDate
                 && ev.CreatedAt < nextDate)
-            .ToListAsync();
-        var totalExpense = expenses.Sum(ev => ev.Amount);
+            .SumAsync(ev => ev.Amount);
 
-        // Tính tổng doanh thu THUẦN (Gross - Refunds + ExchangeDelta) để khớp với POS Shift
-        var grossRevenue = orders.Sum(o => o.TotalAmount);
-        var totalRevenue = grossRevenue - (refundCash + refundTransfer) + exchangeDeltaIn;
-
-        // Tính lợi nhuận ròng = Doanh thu thuần - Chi phí
+        // Tính lợi nhuận ròng = Doanh thu - Chi phí
+        var totalRevenue = orders.Sum(o => o.TotalAmount);
         var netProfit = totalRevenue - totalExpense;
 
         var result = new DailyEndReportDto
@@ -270,32 +256,29 @@ public class ReportService : IReportService
             openingStock = openingData.ToDictionary(x => x.BranchProductId, x => x.Qty);
             var openingValues = openingData.ToDictionary(x => x.BranchProductId, x => x.Value);
 
-            // Nhập trong kỳ: Mọi giao dịch làm tăng tồn kho (không phải Điều chỉnh/Kiểm kê)
+            // Nhập trong kỳ: PURCHASE + CUSTOMER_RETURN
             var inData = await _context.InventoryLedgers
                 .Where(l => l.BranchId == branchId.Value && l.TransactionTime >= fromDate && l.TransactionTime <= toDate
-                    && l.QtyChange > 0
-                    && l.DocType != "BALANCE_ADJUST" && l.DocType != "INVENTORY_CHECK")
+                    && (l.DocType == "PURCHASE" || l.DocType == "CUSTOMER_RETURN"))
                 .GroupBy(l => l.BranchProductId)
                 .Select(g => new { BranchProductId = g.Key, Qty = g.Sum(l => l.QtyChange), Value = g.Sum(l => l.TotalCostValue) })
                 .ToListAsync();
             inwardQty = inData.ToDictionary(x => x.BranchProductId, x => x.Qty);
             inwardValue = inData.ToDictionary(x => x.BranchProductId, x => x.Value);
 
-            // Xuất trong kỳ: Mọi giao dịch làm giảm tồn kho (không phải Điều chỉnh/Kiểm kê)
+            // Xuất trong kỳ: SALE + RETURN_SUPPLIER + WRITE_OFF + TRANSFER + EXCHANGE_OUT (đổi hàng chênh lệch xuất SP B) (dùng ABS cho qty)
             var outData = await _context.InventoryLedgers
                 .Where(l => l.BranchId == branchId.Value && l.TransactionTime >= fromDate && l.TransactionTime <= toDate
-                    && l.QtyChange < 0
-                    && l.DocType != "BALANCE_ADJUST" && l.DocType != "INVENTORY_CHECK")
+                    && (l.DocType == "SALE" || l.DocType == "RETURN_SUPPLIER" || l.DocType == "WRITE_OFF" || l.DocType == "TRANSFER" || l.DocType == "EXCHANGE_OUT"))
                 .GroupBy(l => l.BranchProductId)
                 .Select(g => new { BranchProductId = g.Key, Qty = g.Sum(l => -l.QtyChange), Value = g.Sum(l => -l.TotalCostValue) })
                 .ToListAsync();
             outwardQty = outData.ToDictionary(x => x.BranchProductId, x => x.Qty);
             outwardValue = outData.ToDictionary(x => x.BranchProductId, x => x.Value);
 
-            // Điều chỉnh: BALANCE_ADJUST + INVENTORY_CHECK
+            // Điều chỉnh: BALANCE_ADJUST
             var adjData = await _context.InventoryLedgers
-                .Where(l => l.BranchId == branchId.Value && l.TransactionTime >= fromDate && l.TransactionTime <= toDate 
-                    && (l.DocType == "BALANCE_ADJUST" || l.DocType == "INVENTORY_CHECK"))
+                .Where(l => l.BranchId == branchId.Value && l.TransactionTime >= fromDate && l.TransactionTime <= toDate && l.DocType == "BALANCE_ADJUST")
                 .GroupBy(l => l.BranchProductId)
                 .Select(g => new { BranchProductId = g.Key, Qty = g.Sum(l => l.QtyChange), Value = g.Sum(l => l.TotalCostValue) })
                 .ToListAsync();
@@ -326,7 +309,8 @@ public class ReportService : IReportService
 
                 var isDeleted = bp.IsActive == -1 || bp.Product?.Status == -1;
 
-                var effectiveStock = isDeleted ? 0 : bp.ActualStock;
+                // Sản phẩm đã xoá vẫn còn tồn thực tế → báo cáo phải phản ánh đúng, chỉ gắn cờ IsDeleted
+                var effectiveStock = bp.ActualStock;
                 var closingQ = effectiveStock - afterQty.GetValueOrDefault(bpid, 0);
                 var closingV = Math.Round(closingQ * bp.CostPrice, 2);
                 var openQ = closingQ - inQ + outQ - adjQ;
@@ -374,7 +358,7 @@ public class ReportService : IReportService
         var inwardPurchaseBefore = await _context.StockTickets.Where(st => st.BranchId == branchId && st.Status == "COMPLETED" && st.TicketType == "PURCHASE" && st.CreatedAt < fromDate).SelectMany(st => st.StockTicketItems).GroupBy(sti => sti.BranchProductId).Select(g => new { g.Key, Qty = g.Sum(s => s.Discrepancy) }).ToDictionaryAsync(x => x.Key, x => x.Qty);
         var inwardReturnBefore = await _context.StockTickets.Where(st => st.BranchId == branchId && st.Status == "COMPLETED" && st.TicketType == "CUSTOMER_RETURN" && st.CreatedAt < fromDate).SelectMany(st => st.StockTicketItems).GroupBy(sti => sti.BranchProductId).Select(g => new { g.Key, Qty = g.Sum(s => s.Discrepancy) }).ToDictionaryAsync(x => x.Key, x => x.Qty);
         var outwardTicketsBefore = await _context.StockTickets.Where(st => st.BranchId == branchId && st.Status == "COMPLETED" && (st.TicketType == "RETURN_SUPPLIER" || st.TicketType == "WRITE_OFF" || st.TicketType == "TRANSFER") && !(st.Notes != null && st.Notes.Contains("INVENTORY_ADJUSTMENT")) && st.CreatedAt < fromDate).SelectMany(st => st.StockTicketItems).GroupBy(sti => sti.BranchProductId).Select(g => new { g.Key, Qty = g.Sum(s => s.Discrepancy) }).ToDictionaryAsync(x => x.Key, x => x.Qty);
-        var adjustmentBefore = await _context.StockTickets.Where(st => st.BranchId == branchId && st.Status == "COMPLETED" && (st.TicketType == "BALANCE_ADJUST" || st.TicketType == "INVENTORY_CHECK" || (st.TicketType == "WRITE_OFF" && st.Notes != null && st.Notes.Contains("INVENTORY_ADJUSTMENT"))) && st.CreatedAt < fromDate).SelectMany(st => st.StockTicketItems).GroupBy(sti => sti.BranchProductId).Select(g => new { g.Key, Qty = g.Sum(s => s.StockTicket != null && s.StockTicket.TicketType == "WRITE_OFF" ? -s.Discrepancy : s.Discrepancy) }).ToDictionaryAsync(x => x.Key, x => x.Qty);
+        var adjustmentBefore = await _context.StockTickets.Where(st => st.BranchId == branchId && st.Status == "COMPLETED" && (st.TicketType == "BALANCE_ADJUST" || (st.TicketType == "WRITE_OFF" && st.Notes != null && st.Notes.Contains("INVENTORY_ADJUSTMENT"))) && st.CreatedAt < fromDate).SelectMany(st => st.StockTicketItems).GroupBy(sti => sti.BranchProductId).Select(g => new { g.Key, Qty = g.Sum(s => s.StockTicket != null && s.StockTicket.TicketType == "WRITE_OFF" ? -s.Discrepancy : s.Discrepancy) }).ToDictionaryAsync(x => x.Key, x => x.Qty);
 
         var salesBefore = await _context.InvoiceItems.Where(ii => ii.Invoice.Order.BranchId == branchId && ii.Invoice.Status == "Completed" && ii.Invoice.CreatedAt < fromDate).GroupBy(ii => ii.BranchProductId).Select(g => new { g.Key, Qty = g.Sum(ii => ii.Quantity * (ii.ConvertValue ?? 1m)), Value = g.Sum(ii => (ii.Quantity * (ii.ConvertValue ?? 1m)) * (ii.CostPrice > 0 ? ii.CostPrice : ii.BranchProduct.CostPrice)) }).ToDictionaryAsync(x => x.Key, x => new { x.Qty, x.Value });
 
@@ -382,7 +366,7 @@ public class ReportService : IReportService
         var inwardPurchaseIn = await _context.StockTickets.Where(st => st.BranchId == branchId && st.Status == "COMPLETED" && st.TicketType == "PURCHASE" && st.CreatedAt >= fromDate && st.CreatedAt <= toDate).SelectMany(st => st.StockTicketItems).GroupBy(sti => sti.BranchProductId).Select(g => new { g.Key, Qty = g.Sum(s => s.Discrepancy) }).ToDictionaryAsync(x => x.Key, x => x.Qty);
         var inwardReturnIn = await _context.StockTickets.Where(st => st.BranchId == branchId && st.Status == "COMPLETED" && st.TicketType == "CUSTOMER_RETURN" && st.CreatedAt >= fromDate && st.CreatedAt <= toDate).SelectMany(st => st.StockTicketItems).GroupBy(sti => sti.BranchProductId).Select(g => new { g.Key, Qty = g.Sum(s => s.Discrepancy) }).ToDictionaryAsync(x => x.Key, x => x.Qty);
         var outwardTicketsIn = await _context.StockTickets.Where(st => st.BranchId == branchId && st.Status == "COMPLETED" && (st.TicketType == "RETURN_SUPPLIER" || st.TicketType == "WRITE_OFF" || st.TicketType == "TRANSFER") && !(st.Notes != null && st.Notes.Contains("INVENTORY_ADJUSTMENT")) && st.CreatedAt >= fromDate && st.CreatedAt <= toDate).SelectMany(st => st.StockTicketItems).GroupBy(sti => sti.BranchProductId).Select(g => new { g.Key, Qty = g.Sum(s => s.Discrepancy) }).ToDictionaryAsync(x => x.Key, x => x.Qty);
-        var adjustmentIn = await _context.StockTickets.Where(st => st.BranchId == branchId && st.Status == "COMPLETED" && (st.TicketType == "BALANCE_ADJUST" || st.TicketType == "INVENTORY_CHECK" || (st.TicketType == "WRITE_OFF" && st.Notes != null && st.Notes.Contains("INVENTORY_ADJUSTMENT"))) && st.CreatedAt >= fromDate && st.CreatedAt <= toDate).SelectMany(st => st.StockTicketItems).GroupBy(sti => sti.BranchProductId).Select(g => new { g.Key, Qty = g.Sum(s => s.StockTicket != null && s.StockTicket.TicketType == "WRITE_OFF" ? -s.Discrepancy : s.Discrepancy) }).ToDictionaryAsync(x => x.Key, x => x.Qty);
+        var adjustmentIn = await _context.StockTickets.Where(st => st.BranchId == branchId && st.Status == "COMPLETED" && (st.TicketType == "BALANCE_ADJUST" || (st.TicketType == "WRITE_OFF" && st.Notes != null && st.Notes.Contains("INVENTORY_ADJUSTMENT"))) && st.CreatedAt >= fromDate && st.CreatedAt <= toDate).SelectMany(st => st.StockTicketItems).GroupBy(sti => sti.BranchProductId).Select(g => new { g.Key, Qty = g.Sum(s => s.StockTicket != null && s.StockTicket.TicketType == "WRITE_OFF" ? -s.Discrepancy : s.Discrepancy) }).ToDictionaryAsync(x => x.Key, x => x.Qty);
 
         var salesIn = await _context.InvoiceItems.Where(ii => ii.Invoice.Order.BranchId == branchId && ii.Invoice.Status == "Completed" && ii.Invoice.CreatedAt >= fromDate && ii.Invoice.CreatedAt <= toDate).GroupBy(ii => ii.BranchProductId).Select(g => new { g.Key, Qty = g.Sum(ii => ii.Quantity * (ii.ConvertValue ?? 1m)), Value = g.Sum(ii => (ii.Quantity * (ii.ConvertValue ?? 1m)) * (ii.CostPrice > 0 ? ii.CostPrice : ii.BranchProduct.CostPrice)) }).ToDictionaryAsync(x => x.Key, x => new { x.Qty, x.Value });
 
@@ -415,8 +399,9 @@ public class ReportService : IReportService
 
             var isDeletedLegacy = bp.IsActive == -1 || bp.Product?.Status == -1;
 
-            var displayCloseQ = isDeletedLegacy ? 0 : closeQ;
-            var displayCloseV = isDeletedLegacy ? 0 : closeV;
+            // Sản phẩm đã xoá vẫn hiển thị tồn thực tế, chỉ gắn cờ IsDeleted
+            var displayCloseQ = closeQ;
+            var displayCloseV = closeV;
 
             if (openQ == 0 && inQ == 0 && outQ == 0 && adjQ == 0 && displayCloseQ == 0)
                 continue;
@@ -1475,8 +1460,8 @@ public class ReportService : IReportService
 
         foreach (var t in tickets)
         {
-            var isOut = t.TicketType == "RETURN_SUPPLIER" || t.TicketType == "WRITE_OFF" || t.TicketType == "TRANSFER" || t.TicketType == "SALE" || ((t.TicketType == "BALANCE_ADJUST" || t.TicketType == "INVENTORY_CHECK") && t.Discrepancy < 0);
-            var isIn = t.TicketType == "PURCHASE" || t.TicketType == "CUSTOMER_RETURN" || ((t.TicketType == "BALANCE_ADJUST" || t.TicketType == "INVENTORY_CHECK") && t.Discrepancy > 0);
+            var isOut = t.TicketType == "RETURN_SUPPLIER" || t.TicketType == "WRITE_OFF" || t.TicketType == "TRANSFER" || t.TicketType == "SALE" || (t.TicketType == "BALANCE_ADJUST" && t.Discrepancy < 0);
+            var isIn = t.TicketType == "PURCHASE" || t.TicketType == "CUSTOMER_RETURN" || (t.TicketType == "BALANCE_ADJUST" && t.Discrepancy > 0);
 
             var statusUpper = (t.Status ?? "").ToUpperInvariant();
             var isCancelled = statusUpper == "CANCELLED";
@@ -1601,12 +1586,7 @@ public class ReportService : IReportService
         if (ledgerIn.Count > 0)
         {
             foreach (var e in ledgerIn)
-            {
-                var price = (e.DocType == "SALE" || e.DocType == "CUSTOMER_RETURN" || e.DocType == "WRITE_OFF" || e.DocType == "TRANSFER" || e.DocType == "EXCHANGE_OUT" || e.DocType == "CUSTOMER_RETURN_DEFECTIVE")
-                    ? (e.UnitCostPrice > 0 && e.UnitCostPrice <= bp.CostPrice * 1.5m ? e.UnitCostPrice : bp.CostPrice)
-                    : e.UnitCostPrice;
-                entries.Add((e.TransactionTime, e.DocCode ?? "", e.DocType, price, e.QtyChange));
-            }
+                entries.Add((e.TransactionTime, e.DocCode ?? "", e.DocType, e.UnitCostPrice, e.QtyChange));
 
             var qtyAfterToDate = await _context.InventoryLedgers
                 .Where(l => l.BranchProductId == branchProductId && l.BranchId == branchId && l.TransactionTime > to)
@@ -1660,15 +1640,6 @@ public class ReportService : IReportService
         var resultEntries = entries.Select(e =>
         {
             running += e.Qty;
-
-            // Xác định xem giao dịch có phải là giao dịch hủy (đảo ngược) không.
-            // Các phiếu XUẤT (SALE, WRITE_OFF, TRANSFER, EXCHANGE_OUT, RETURN_SUPPLIER) bình thường làm giảm tồn (Qty < 0). Nếu Qty > 0 -> Hủy xuất.
-            // Các phiếu NHẬP (PURCHASE, CUSTOMER_RETURN, CUSTOMER_RETURN_DEFECTIVE, EXCHANGE_IN) bình thường làm tăng tồn (Qty > 0). Nếu Qty < 0 -> Hủy nhập.
-            bool isOutType = e.Type == "SALE" || e.Type == "WRITE_OFF" || e.Type == "TRANSFER" || e.Type == "EXCHANGE_OUT" || e.Type == "RETURN_SUPPLIER" || e.Type == "SUPPLIER_RETURN" || e.Type == "STOCK_EXPORT";
-            bool isInType = e.Type == "PURCHASE" || e.Type == "CUSTOMER_RETURN" || e.Type == "CUSTOMER_RETURN_DEFECTIVE" || e.Type == "EXCHANGE_IN" || e.Type == "STOCK_IMPORT";
-            
-            bool isCancel = (isOutType && e.Qty > 0) || (isInType && e.Qty < 0);
-
             return new
             {
                 TransactionTime = e.Time,
@@ -1677,8 +1648,7 @@ public class ReportService : IReportService
                 UnitCostPrice = e.Price,
                 QtyIn = e.Qty > 0 ? e.Qty : 0m,
                 QtyOut = e.Qty < 0 ? -e.Qty : 0m,
-                StockAfter = running,
-                IsCancellation = isCancel
+                StockAfter = running
             };
         }).ToList();
 

@@ -45,7 +45,7 @@ public class InwardInventoryServiceImpl : IInwardInventoryService
         => permissions.Any(p => user.HasClaim("permission", p));
 
     private bool CanViewInward(ClaimsPrincipal user)
-        => IsOwner(user) || HasAnyPermission(user, PermissionConstants.STOCK_INWARD_CREATE, PermissionConstants.STOCK_INWARD_UPDATE, PermissionConstants.STOCK_OUTWARD_CREATE);
+        => IsOwner(user) || HasAnyPermission(user, PermissionConstants.STOCK_INWARD_CREATE, PermissionConstants.STOCK_INWARD_UPDATE);
 
     private static DateTime UtcNow() => DateTime.SpecifyKind(DateTime.UtcNow, DateTimeKind.Unspecified);
 
@@ -471,19 +471,6 @@ public class InwardInventoryServiceImpl : IInwardInventoryService
             await _context.SaveChangesAsync();
             await transaction.CommitAsync();
 
-            if (dto.IsConfirm)
-            {
-                bool canConfirm = IsOwner(user) || user.HasClaim("permission", PermissionConstants.STOCK_INWARD_UPDATE);
-                if (!canConfirm)
-                {
-                    throw new UnauthorizedAccessException("Bạn không có quyền hoàn tất phiếu (Cần quyền Cập nhật / Duyệt phiếu). Vui lòng chọn Lưu nháp.");
-                }
-
-                var confirmResult = await ConfirmInwardInventoryAsync(user, stockTicket.StockTicketId, resolvedBranchId);
-                if (!confirmResult.Success)
-                    throw new BusinessException("Lỗi khi cộng kho tự động: " + confirmResult.Message);
-            }
-
             await TryWriteSystemLog(
                 currentUserId.Value,
                 "CREATE_INWARD_INVENTORY",
@@ -663,7 +650,6 @@ public class InwardInventoryServiceImpl : IInwardInventoryService
                 var updatedBp = await _context.BranchProducts.FirstOrDefaultAsync(bp => bp.BranchProductId == item.BranchProductId);
                 if (updatedBp != null)
                 {
-                    await _context.Entry(updatedBp).ReloadAsync();
                     item.ActualQuantity = updatedBp.ActualStock;
                     item.SystemQuantity = updatedBp.ActualStock - item.Discrepancy;
 
@@ -1060,7 +1046,7 @@ th {{ background: #f0f0f0; }}
             CancelReason = stockTicket.CancelReason,
             CostPrice = stockTicket.TicketType == "CUSTOMER_RETURN"
                 ? 0
-                : stockTicket.StockTicketItems?.Sum(i => ((i.UnitPrice ?? 0) > 0 ? (i.UnitPrice ?? 0) : (i.BranchProduct?.CostPrice ?? 0)) * i.Discrepancy) ?? 0,
+                : stockTicket.StockTicketItems?.Sum(i => (i.UnitPrice ?? 0) > 0 ? (i.UnitPrice ?? 0) : (i.BranchProduct?.CostPrice ?? 0)) ?? 0,
             Items = stockTicket.StockTicketItems?.Select(item =>
             {
                 var effectivePrice = (item.UnitPrice ?? 0) > 0 ? (item.UnitPrice ?? 0) : (item.BranchProduct?.CostPrice ?? 0);
@@ -1075,7 +1061,6 @@ th {{ background: #f0f0f0; }}
                     Quantity = item.Discrepancy,
                     ActualQuantity = item.ActualQuantity,
                     UnitPrice = effectivePrice,
-                    CostPrice = effectivePrice,
                     UnitName = item.UnitName ?? item.BranchProduct?.Product?.BaseUnit
                 };
             }).ToList() ?? new()

@@ -275,7 +275,7 @@ public class ExpenseServiceImpl : IExpenseService
     public async Task<List<ExpenseCategoryDto>> GetCategoriesAsync(Guid branchId)
     {
         var categories = await _context.ExpenseCategories
-            .Where(c => c.BranchId == branchId && c.IsActive == 1)
+            .Where(c => c.BranchId == branchId)
             .Include(c => c.ExpenseVouchers)
             .OrderBy(c => c.CategoryName)
             .ToListAsync();
@@ -296,29 +296,9 @@ public class ExpenseServiceImpl : IExpenseService
             throw new BusinessException("Tên nhóm chi phí là bắt buộc.");
 
         var existing = await _context.ExpenseCategories
-            .Include(c => c.ExpenseVouchers)
             .FirstOrDefaultAsync(c => c.CategoryName.ToLower() == dto.CategoryName.Trim().ToLower() && c.BranchId == branchId);
         if (existing != null)
-        {
-            if (existing.IsActive == 0)
-            {
-                existing.IsActive = 1;
-                await _context.SaveChangesAsync();
-                
-                await WriteSystemLog("RESTORE_EXPENSE_CATEGORY", "ExpenseCategory", existing.CategoryId,
-                    $"Khôi phục nhóm chi phí đã xóa: {existing.CategoryName}");
-
-                return new ExpenseCategoryDto
-                {
-                    CategoryId = existing.CategoryId,
-                    CategoryName = existing.CategoryName,
-                    IsActive = existing.IsActive,
-                    VoucherCount = existing.ExpenseVouchers?.Count ?? 0,
-                    PendingCount = existing.ExpenseVouchers?.Count(ev => ev.Status == "PENDING") ?? 0
-                };
-            }
             throw new BusinessException("Tên nhóm chi phí đã tồn tại.");
-        }
 
         var category = new ExpenseCategory
         {
@@ -399,15 +379,11 @@ public class ExpenseServiceImpl : IExpenseService
         var categoryName = category.CategoryName;
         var totalVouchers = category.ExpenseVouchers.Count;
 
-        try {
-            category.IsActive = 0;
-            await _context.SaveChangesAsync();
-        } catch (Exception ex) {
-            throw new BusinessException($"Không thể xóa do lỗi cơ sở dữ liệu: {ex.InnerException?.Message ?? ex.Message}");
-        }
+        _context.ExpenseCategories.Remove(category);
+        await _context.SaveChangesAsync();
 
         await WriteSystemLog("DELETE_EXPENSE_CATEGORY", "ExpenseCategory", id,
-            $"Ẩn nhóm chi phí: {categoryName} (đang có {totalVouchers} phiếu)");
+            $"Xóa cứng nhóm chi phí: {categoryName} (đã giải phóng tham chiếu của {totalVouchers} phiếu)");
 
         return true;
     }
@@ -456,7 +432,6 @@ public class ExpenseServiceImpl : IExpenseService
 
     private ExpenseVoucherResponseDto MapToExpenseVoucherResponse(ExpenseVoucher ev)
     {
-        var isPending = ev.Status == "PENDING";
         return new ExpenseVoucherResponseDto
         {
             VoucherId = ev.VoucherId,
@@ -480,9 +455,7 @@ public class ExpenseServiceImpl : IExpenseService
             CancelledBy = ev.CancelledBy,
             CancelledByName = ev.CancelledByUser?.FullName,
             CancelledAt = ev.CancelledAt,
-            CancelReason = ev.CancelReason,
-            CanConfirm = isPending,
-            CanCancel = isPending
+            CancelReason = ev.CancelReason
         };
     }
 

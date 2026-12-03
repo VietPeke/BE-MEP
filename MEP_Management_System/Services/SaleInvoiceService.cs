@@ -84,13 +84,15 @@ public class SaleInvoiceService : ISaleInvoiceService
             .AsNoTracking()
             .Where(i => i.Order.BranchId == branchId);
 
+        // status có thể là danh sách phân tách bằng dấu phẩy (vd "Completed,Cancelled") — POS gửi lên
+        var statuses = string.IsNullOrWhiteSpace(status)
+            ? null
+            : status.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+
         // Count query
         var countQuery = _context.Invoices.Include(i => i.Order).Where(i => i.Order.BranchId == branchId);
-        if (!string.IsNullOrEmpty(status))
-        {
-            var statuses = status.Split(',').Select(s => s.Trim()).ToList();
+        if (statuses != null)
             countQuery = countQuery.Where(i => statuses.Contains(i.Status));
-        }
         if (dateFrom.HasValue)
             countQuery = countQuery.Where(i => i.CreatedAt >= dateFrom.Value);
         if (dateTo.HasValue)
@@ -106,11 +108,8 @@ public class SaleInvoiceService : ISaleInvoiceService
             .Include(i => i.Order)
             .Where(i => i.Order.BranchId == branchId);
 
-        if (!string.IsNullOrEmpty(status))
-        {
-            var statuses = status.Split(',').Select(s => s.Trim()).ToList();
+        if (statuses != null)
             query = query.Where(i => statuses.Contains(i.Status));
-        }
         if (dateFrom.HasValue)
             query = query.Where(i => i.CreatedAt >= dateFrom.Value);
         if (dateTo.HasValue)
@@ -124,7 +123,7 @@ public class SaleInvoiceService : ISaleInvoiceService
         var invoices = await query
             .Include(i => i.Order.User)
             .Include(i => i.Order.Customer)
-            .Include(i => i.InvoiceItems).ThenInclude(ii => ii.BranchProduct).ThenInclude(bp => bp!.Product)
+            .Include(i => i.InvoiceItems)
             .Include(i => i.Payments)
             .OrderByDescending(i => i.CreatedAt)
             .Skip((page - 1) * pageSize).Take(pageSize)
@@ -559,10 +558,6 @@ public class SaleInvoiceService : ISaleInvoiceService
                 // Đọc lại tồn kho sau khi trừ
                 var updatedBp = await _context.BranchProducts
                     .FirstOrDefaultAsync(bp2 => bp2.BranchProductId == item.BranchProductId);
-                if (updatedBp != null)
-                {
-                    await _context.Entry(updatedBp).ReloadAsync();
-                }
                 var stockAfter = updatedBp?.ActualStock ?? 0;
 
                 var ledgerEntry = new InventoryLedger
@@ -583,9 +578,6 @@ public class SaleInvoiceService : ISaleInvoiceService
                 };
                 _context.InventoryLedgers.Add(ledgerEntry);
 
-                var baseUnit = item.BranchProduct?.Product?.BaseUnit ?? item.UnitName ?? "";
-                var netBaseUnitPrice = Math.Round((item.SellPrice / (item.ConvertValue.HasValue && item.ConvertValue.Value > 0 ? item.ConvertValue.Value : 1m)) * (1m - invoiceDiscountRatio), 4);
-
                 var ticketItem = new StockTicketItem
                 {
                     TicketItemId = Guid.NewGuid(),
@@ -594,9 +586,11 @@ public class SaleInvoiceService : ISaleInvoiceService
                     SystemQuantity = stockAfter + actualQty,
                     ActualQuantity = stockAfter,
                     Discrepancy = actualQty,
-                    // Giá bán NET quy về ĐƠN VỊ CƠ BẢN (BaseUnit): "thành tiền" = actualQty × netBaseUnitPrice = đúng số tiền khách trả
-                    UnitPrice = netBaseUnitPrice,
-                    UnitName = baseUnit
+                    // Giá bán NET trên 1 đơn vị cơ bản (sau chiết khấu đơn hàng).
+                    // Chia thêm convertValue vì ActualQuantity của phiếu tính theo đơn vị cơ bản.
+                    UnitPrice = Math.Round(
+                        item.SellPrice * (1m - invoiceDiscountRatio) / (item.ConvertValue ?? 1m), 4),
+                    UnitName = item.UnitName ?? item.BranchProduct.Product?.BaseUnit ?? ""
                 };
                 _context.StockTicketItems.Add(ticketItem);
             }

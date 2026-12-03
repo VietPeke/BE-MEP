@@ -2,6 +2,8 @@
 
   <PropertyGroup>
     <TargetFramework>net8.0</TargetFramework>
+    <!-- Cho phép chạy trên runtime .NET cao hơn khi máy chưa cài .NET 8 (vẫn ưu tiên 8.0 nếu có) -->
+    <RollForward>Major</RollForward>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <NoWarn>$(NoWarn);1998;8602;8629;8601;8604;8603;0168</NoWarn>

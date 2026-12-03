@@ -457,48 +457,6 @@ WHERE NOT EXISTS (SELECT 1 FROM system_configs WHERE config_key = 'SALE_NET_PRIC
     }
 }
 
-// Migration: sửa unit_price và unit_name của SALE StockTicketItem khi bán theo đơn vị quy đổi (convert_value > 1)
-// Discrepancy được lưu theo ĐVT cơ bản (vd 4 cái), do đó unit_price phải là giá trên ĐVT cơ bản (vd 160.000 / 4 = 40.000 đ/cái)
-// và unit_name phải là BaseUnit ("cái").
-using (var scope = app.Services.CreateScope())
-{
-    var context = scope.ServiceProvider.GetRequiredService<MEPDatabaseContext>();
-    try
-    {
-        var rows = await context.Database.ExecuteSqlRawAsync(@"
-UPDATE stock_ticket_items sti
-SET unit_price = ROUND((sti.unit_price / COALESCE(NULLIF(ii.""ConvertValue"", 0), 1.0)), 4),
-    unit_name = COALESCE(p.base_unit, sti.unit_name)
-FROM stock_tickets st,
-     invoices inv,
-     invoice_items ii,
-     branch_products bp,
-     products p
-WHERE sti.stock_ticket_id = st.stock_ticket_id
-  AND inv.invoice_code = st.ticket_code
-  AND ii.invoice_id = inv.invoice_id
-  AND ii.branch_product_id = sti.branch_product_id
-  AND bp.branch_product_id = sti.branch_product_id
-  AND p.product_id = bp.product_id
-  AND st.ticket_type = 'SALE'
-  AND COALESCE(ii.""ConvertValue"", 1.0) > 1.0
-  AND NOT EXISTS (SELECT 1 FROM system_configs WHERE config_key = 'SALE_UOM_CONVERSION_FIX_V1');
-");
-        Console.WriteLine($"[Startup] SALE UOM conversion fix: {rows} dòng đã quy đổi về BaseUnit price & unit.");
-        await context.Database.ExecuteSqlRawAsync(@"
-INSERT INTO system_configs (config_id, branch_id, config_key, config_value)
-SELECT gen_random_uuid(), NULL, 'SALE_UOM_CONVERSION_FIX_V1', 'done'
-WHERE NOT EXISTS (SELECT 1 FROM system_configs WHERE config_key = 'SALE_UOM_CONVERSION_FIX_V1');
-");
-        Console.WriteLine("[Startup] SALE UOM conversion fix sentinel OK.");
-    }
-    catch (Exception ex)
-    {
-        Console.WriteLine($"[Startup] SALE UOM conversion fix thất bại: {ex.Message}");
-    }
-}
-
-
 
 // Đảm bảo cột notes và unit_name tồn tại trong stock_ticket_items
 using (var scope = app.Services.CreateScope())
@@ -518,27 +476,6 @@ using (var scope = app.Services.CreateScope())
     catch (Exception ex)
     {
         Console.WriteLine($"[Startup] Alter stock_ticket_items columns thất bại: {ex.Message}");
-    }
-}
-
-// Đảm bảo các cột recount tồn tại trong stock_tickets (cho kiểm kê kho)
-using (var scope = app.Services.CreateScope())
-{
-    var context = scope.ServiceProvider.GetRequiredService<MEPDatabaseContext>();
-    try
-    {
-        await context.Database.ExecuteSqlRawAsync(@"
-            ALTER TABLE stock_tickets ADD COLUMN IF NOT EXISTS recount_number INT NOT NULL DEFAULT 0;
-            ALTER TABLE stock_tickets ADD COLUMN IF NOT EXISTS recount_requested_at TIMESTAMP WITHOUT TIME ZONE;
-            ALTER TABLE stock_tickets ADD COLUMN IF NOT EXISTS recount_requested_by_user_id UUID;
-            ALTER TABLE stock_tickets ADD COLUMN IF NOT EXISTS recount_reason VARCHAR(1000);
-            ALTER TABLE stock_tickets ADD COLUMN IF NOT EXISTS assignee_user_id UUID;
-        ");
-        Console.WriteLine("[Startup] stock_tickets recount columns -> ensured OK");
-    }
-    catch (Exception ex)
-    {
-        Console.WriteLine($"[Startup] Alter stock_tickets recount columns thất bại: {ex.Message}");
     }
 }
 
@@ -641,36 +578,6 @@ using (var scope = app.Services.CreateScope())
     catch (Exception ex)
     {
         Console.WriteLine($"[Startup] Tạo bảng store_approvals/goods_issues thất bại: {ex.Message}");
-    }
-}
-
-// Thay đổi index của products để ProductCode chỉ unique theo BranchId
-using (var scope = app.Services.CreateScope())
-{
-    var context = scope.ServiceProvider.GetRequiredService<MEPDatabaseContext>();
-    try
-    {
-        await context.Database.ExecuteSqlRawAsync(@"
-            ALTER TABLE products DROP CONSTRAINT IF EXISTS products_product_code_key;
-            DROP INDEX IF EXISTS products_product_code_key;
-            CREATE UNIQUE INDEX IF NOT EXISTS products_product_code_branch_id_key ON products (product_code, ""BranchId"");
-        ");
-        Console.WriteLine("[Startup] products_product_code_branch_id_key -> ensured OK");
-    }
-    catch (Exception ex)
-    {
-        Console.WriteLine($"[Startup] Alter products unique constraint thất bại: {ex.Message}");
-    }
-
-    try 
-    {
-        await context.Database.ExecuteSqlRawAsync("ALTER TABLE expense_vouchers ALTER COLUMN category_id DROP NOT NULL;");
-        await context.Database.ExecuteSqlRawAsync("DELETE FROM expense_vouchers WHERE category_id IS NULL;");
-        Console.WriteLine("[Startup] Fixed expense_vouchers category_id nullable constraint OK, deleted null vouchers");
-    }
-    catch (Exception ex)
-    {
-        Console.WriteLine($"[Startup] Fix expense_vouchers category_id nullable constraint failed: {ex.Message}");
     }
 }
 

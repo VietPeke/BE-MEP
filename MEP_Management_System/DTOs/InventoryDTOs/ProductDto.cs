@@ -359,14 +359,12 @@ namespace MEP_Management_System.DTOs.InventoryDTOs
         public decimal? UnitPrice { get; set; }
         public decimal? CostPrice { get; set; }
         public string? UnitName { get; set; }
-        public string? SelectedUnit { get; set; }
-        public string? BaseUnit { get; set; }
-        public decimal? ConvertValue { get; set; }
-        public decimal? SaleQuantity { get; set; }
-        public decimal? SellPrice { get; set; }
-        public decimal? TotalPrice { get; set; }
         /// <summary>FK tới dòng hàng của phiếu nhập gốc.</summary>
         public Guid? InwardTicketItemId { get; set; }
+
+        /// <summary>Giá bán TRƯỚC chiết khấu theo đơn vị cơ bản (chỉ có với phiếu xuất bán, lấy từ hoá đơn).
+        /// Dùng để hiển thị đúng cả với các phiếu cũ đã ghi sai giá.</summary>
+        public decimal? GrossUnitPrice { get; set; }
     }
 
     public class OutwardInventoryResponseDto
@@ -398,13 +396,14 @@ namespace MEP_Management_System.DTOs.InventoryDTOs
 
         public decimal TotalAmount { get; set; }
 
+        /// <summary>Tiền hàng trước chiết khấu (chỉ có với phiếu xuất bán, lấy từ hoá đơn tương ứng).</summary>
+        public decimal? SubTotalAmount { get; set; }
+
+        /// <summary>Chiết khấu của hoá đơn tương ứng (chỉ có với phiếu xuất bán).</summary>
         public decimal? DiscountAmount { get; set; }
 
-        /// <summary>True khi đây là phiếu xuất đổi hàng (Notes chứa "Doi hang").</summary>
-        public bool IsExchangeTicket { get; set; }
-
-        /// <summary>Chênh lệch giá đổi hàng (delta = SP B - SP A). = 0 khi đổi ngang giá.</summary>
-        public decimal? ExchangeDeltaAmount { get; set; }
+        /// <summary>Phần trăm chiết khấu của hoá đơn tương ứng (chỉ có với phiếu xuất bán).</summary>
+        public decimal? DiscountPercent { get; set; }
 
         public List<OutwardInventoryItemResponseDto> Items { get; set; } = new();
     }
@@ -506,7 +505,6 @@ namespace MEP_Management_System.DTOs.InventoryDTOs
 
         public string Reason { get; set; } = null!;
         public string? Note { get; set; }
-        public bool IsConfirm { get; set; }
         public List<InwardInventoryItemDto> Items { get; set; } = new();
     }
 

@@ -200,8 +200,7 @@ public class PaymentService : IPaymentService
             return dto;
         }).ToList();
 
-        var transferPayment = paymentDtos.FirstOrDefault(p => p.Method == PaymentMethod.Transfer);
-        return transferPayment ?? paymentDtos.First();
+        return paymentDtos.First();
     }
 
     public async Task<QrCodeResultDto> GetQRCodeAsync(Guid paymentId)

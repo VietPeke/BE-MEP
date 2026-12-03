@@ -110,7 +110,8 @@ public class ProductServiceImpl : IProductService
             .Include(bp => bp.Product).ThenInclude(p => p.UpdatedByUser)
             .Where(bp => bp.BranchId == branchId)
             .Where(bp => bp.IsActive != -1 &&
-                         (bp.Product.Status == null || bp.Product.Status != -1))
+                         (bp.Product.Status == null || bp.Product.Status != -1) &&
+                         (bp.Product.BranchId == null || bp.Product.BranchId == branchId))
             .AsQueryable();
 
         if (!string.IsNullOrWhiteSpace(@params.SearchTerm))
@@ -748,7 +749,7 @@ public class ProductServiceImpl : IProductService
         var currentTime = UtcNow();
         Guid? currentUserId = GetCurrentUserId(user);
 
-        var existingCodes = await _context.Products.Where(p => p.BranchId == branchId).Select(p => p.ProductCode.ToLower()).ToListAsync();
+        var existingCodes = await _context.Products.Select(p => p.ProductCode.ToLower()).ToListAsync();
         var existingCodeSet = new HashSet<string>(existingCodes, StringComparer.OrdinalIgnoreCase);
         var importedCodesInBatch = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
@@ -895,16 +896,10 @@ public class ProductServiceImpl : IProductService
         if (newTaxonomies.Any()) { _context.ProductTaxonomies.AddRange(newTaxonomies); await _context.SaveChangesAsync(); }
         if (productsToInsert.Any()) { _context.Products.AddRange(productsToInsert); _context.BranchProducts.AddRange(branchProductsToInsert); await _context.SaveChangesAsync(); }
 
-        var msg = $"Nhap thanh cong {successCount} san pham" + (errors.Any() ? $", bo qua {errors.Count} san pham loi." : ".");
-        if (errors.Any())
-        {
-            msg += $" Lỗi (mẫu): {errors.First()}";
-        }
-
         return new ApiResponse<object>
         {
             Success = true,
-            Message = msg,
+            Message = $"Nhap thanh cong {successCount} san pham" + (errors.Any() ? $", bo qua {errors.Count} san pham loi." : "."),
             Data = new { successCount, errors }
         };
     }
@@ -994,10 +989,13 @@ public class ProductServiceImpl : IProductService
             throw new BusinessException("Ten nhom hang la bat buoc.");
 
         var trimmedName = dto.Name.Trim();
+        var exists = await _context.BranchProducts
+            .Include(bp => bp.Product)
+            .AnyAsync(bp => bp.BranchId == branchId && bp.Product.CategoryName != null && bp.Product.CategoryName.ToLower() == trimmedName.ToLower());
         var existsInTaxonomies = await _context.ProductTaxonomies
             .AnyAsync(t => t.BranchId == branchId && t.Type == "Category" && t.Name.ToLower() == trimmedName.ToLower());
 
-        if (existsInTaxonomies)
+        if (exists || existsInTaxonomies)
             throw new BusinessException($"Nhom hang '{trimmedName}' da ton tai trong chi nhanh nay.");
 
         var tax = new ProductTaxonomy
@@ -1023,10 +1021,13 @@ public class ProductServiceImpl : IProductService
             throw new BusinessException("Ten thuong hieu la bat buoc.");
 
         var trimmedName = dto.Name.Trim();
+        var exists = await _context.BranchProducts
+            .Include(bp => bp.Product)
+            .AnyAsync(bp => bp.BranchId == branchId && bp.Product.BrandName != null && bp.Product.BrandName.ToLower() == trimmedName.ToLower());
         var existsInTaxonomies = await _context.ProductTaxonomies
             .AnyAsync(t => t.BranchId == branchId && t.Type == "Brand" && t.Name.ToLower() == trimmedName.ToLower());
 
-        if (existsInTaxonomies)
+        if (exists || existsInTaxonomies)
             throw new BusinessException($"Thuong hieu '{trimmedName}' da ton tai trong chi nhanh nay.");
 
         var tax = new ProductTaxonomy

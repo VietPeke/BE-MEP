@@ -37,7 +37,7 @@ namespace MEP_Management_System.Services
         // Header Excel theo đúng thứ tự yêu cầu
         private static readonly string[] ExpectedHeaders = new[]
         {
-            "MaSanPham", "TenSanPham", "DonViTinh", "SoLuong", "DonGiaNhap", "GhiChu"
+            "MaSanPham", "TenSanPham", "SoLuong", "DonGiaNhap", "GhiChu"
         };
 
         public InwardInventoryExcelService(
@@ -121,10 +121,9 @@ namespace MEP_Management_System.Services
                     {
                         var maSanPham = row.Cell(1).GetString()?.Trim() ?? "";
                         var tenSanPham = row.Cell(2).GetString()?.Trim();
-                        var donViTinh = row.Cell(3).GetString()?.Trim();
-                        var soLuongStr = row.Cell(4).GetString()?.Trim() ?? "";
-                        var donGiaNhapStr = row.Cell(5).GetString()?.Trim() ?? "";
-                        var ghiChu = row.Cell(6).GetString()?.Trim();
+                        var soLuongStr = row.Cell(3).GetString()?.Trim() ?? "";
+                        var donGiaNhapStr = row.Cell(4).GetString()?.Trim() ?? "";
+                        var ghiChu = row.Cell(5).GetString()?.Trim();
 
                         // Validate required fields
                         if (string.IsNullOrEmpty(maSanPham))
@@ -194,7 +193,6 @@ namespace MEP_Management_System.Services
                                 RowNumber = rowNumber,
                                 MaSanPham = maSanPham,
                                 TenSanPham = tenSanPham,
-                                DonViTinh = donViTinh,
                                 SoLuong = soLuong,
                                 DonGiaNhap = donGiaNhap,
                                 GhiChu = ghiChu
@@ -317,7 +315,7 @@ namespace MEP_Management_System.Services
                             ProductId = newProductId,
                             ProductCode = item.MaSanPham,
                             ProductName = item.TenSanPham ?? item.MaSanPham,
-                            BaseUnit = !string.IsNullOrWhiteSpace(item.DonViTinh) ? item.DonViTinh.Trim() : "Cái",
+                            BaseUnit = "Cái",
                             Status = 1,
                             SalesChannelLinked = 0,
                             CreatedAt = DateTime.UtcNow,
@@ -434,7 +432,6 @@ namespace MEP_Management_System.Services
                     TicketCode = ticketCode,
                     BranchId = preview.BranchId,
                     UserId = userId,
-                    SupplierId = preview.SupplierId,
                     TicketType = GetTicketTypeName(preview.InwardType),
                     Status = "COMPLETED", // Nhập kho trực tiếp, không qua PENDING
                     Notes = preview.Note,

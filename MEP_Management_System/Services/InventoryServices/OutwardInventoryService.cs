@@ -147,7 +147,7 @@ public class OutwardInventoryService : IOutwardInventoryService
     }
 
     public async Task<ApiResponse<PaginatedResponse<OutwardInventoryResponseDto>>> GetOutwardInventoriesAsync(
-        ClaimsPrincipal user, Guid? branchId, string? searchKeyword, string? status, string? ticketType,
+        ClaimsPrincipal user, Guid? branchId, string? status, string? ticketType,
         DateTime? fromDate, DateTime? toDate, int pageNumber, int pageSize)
     {
         try
@@ -177,27 +177,13 @@ public class OutwardInventoryService : IOutwardInventoryService
 
             var query = _context.StockTickets
                 .Include(st => st.User)
-                .Include(st => st.Supplier)
                 .Include(st => st.StockTicketItems)
                     .ThenInclude(item => item.BranchProduct)
                         .ThenInclude(bp => bp.Product)
-                            .ThenInclude(p => p.ProductConversionUnits)
                 .Where(st => st.TicketType == "RETURN_SUPPLIER" || st.TicketType == "WRITE_OFF"
                     || st.TicketType == "TRANSFER" || st.TicketType == "SALE")
                 .Where(st => st.BranchId == branchId.Value)
                 .AsQueryable();
-
-            if (!string.IsNullOrWhiteSpace(searchKeyword))
-            {
-                var kw = searchKeyword.Trim().ToLower();
-                query = query.Where(st =>
-                    (st.TicketCode != null && st.TicketCode.ToLower().Contains(kw)) ||
-                    (st.Supplier != null && st.Supplier.SupplierName != null && st.Supplier.SupplierName.ToLower().Contains(kw)) ||
-                    st.StockTicketItems.Any(i => i.BranchProduct != null && i.BranchProduct.Product != null &&
-                        (i.BranchProduct.Product.ProductName != null && i.BranchProduct.Product.ProductName.ToLower().Contains(kw) ||
-                         i.BranchProduct.Product.ProductCode != null && i.BranchProduct.Product.ProductCode.ToLower().Contains(kw)))
-                );
-            }
 
             // Default: hide CANCELLED, only PENDING + COMPLETED
             if (!string.IsNullOrWhiteSpace(status))
@@ -295,7 +281,6 @@ public class OutwardInventoryService : IOutwardInventoryService
                 .Include(st => st.StockTicketItems)
                     .ThenInclude(item => item.BranchProduct)
                         .ThenInclude(bp => bp.Product)
-                            .ThenInclude(p => p.ProductConversionUnits)
                 .Where(st => st.StockTicketId == id &&
                     (st.TicketType == "RETURN_SUPPLIER" || st.TicketType == "WRITE_OFF"
                         || st.TicketType == "TRANSFER" || st.TicketType == "SALE"));
@@ -326,21 +311,39 @@ public class OutwardInventoryService : IOutwardInventoryService
                 };
             }
 
-            Invoice? invoice = null;
-            ReturnOrder? returnOrder = null;
+            var dto = MapToResponse(stockTicket, user);
+
+            // Phiếu xuất bán dùng chính mã hoá đơn làm TicketCode → bổ sung tiền trước/sau chiết khấu của hoá đơn
             if (stockTicket.TicketType == "SALE")
             {
-                invoice = await _context.Invoices
-                    .Include(i => i.InvoiceItems)
-                    .FirstOrDefaultAsync(i => i.InvoiceCode == stockTicket.TicketCode);
+                var invoice = await _context.Invoices.AsNoTracking()
+                    .Where(i => i.InvoiceCode == stockTicket.TicketCode)
+                    .Select(i => new { i.InvoiceId, i.SubTotalAmount, i.DiscountPercent, i.DiscountAmount, i.TotalAmount })
+                    .FirstOrDefaultAsync();
 
-                if (invoice == null && !string.IsNullOrEmpty(stockTicket.TicketCode) && stockTicket.TicketCode.StartsWith("RET-"))
+                if (invoice != null)
                 {
-                    var retCode = stockTicket.TicketCode.Replace("-OUT", "");
-                    returnOrder = await _context.ReturnOrders
-                        .Include(r => r.ExchangeItems)
-                        .Include(r => r.ReturnItems)
-                        .FirstOrDefaultAsync(r => r.ReturnCode == retCode);
+                    dto.SubTotalAmount = invoice.SubTotalAmount;
+                    dto.DiscountPercent = invoice.DiscountPercent;
+                    dto.DiscountAmount = invoice.DiscountAmount;
+                    dto.TotalAmount = invoice.TotalAmount;
+
+                    // Giá bán trước chiết khấu theo đơn vị cơ bản, để phiếu cũ (đã ghi sai giá) vẫn hiển thị đúng
+                    var invoiceItems = await _context.InvoiceItems.AsNoTracking()
+                        .Where(ii => ii.InvoiceId == invoice.InvoiceId)
+                        .Select(ii => new { ii.BranchProductId, ii.SellPrice, ii.ConvertValue })
+                        .ToListAsync();
+
+                    foreach (var item in dto.Items)
+                    {
+                        var match = invoiceItems.FirstOrDefault(ii => ii.BranchProductId == item.BranchProductId);
+                        if (match != null)
+                        {
+                            var convertValue = match.ConvertValue.GetValueOrDefault(1m);
+                            if (convertValue <= 0) convertValue = 1m;
+                            item.GrossUnitPrice = Math.Round(match.SellPrice / convertValue, 4);
+                        }
+                    }
                 }
             }
 
@@ -348,7 +351,7 @@ public class OutwardInventoryService : IOutwardInventoryService
             {
                 Success = true,
                 Message = "Lấy chi tiết phiếu xuất kho thành công.",
-                Data = MapToResponse(stockTicket, user, invoice, returnOrder)
+                Data = dto
             };
         }
         catch (Exception ex)
@@ -931,8 +934,7 @@ public class OutwardInventoryService : IOutwardInventoryService
                 if ((item.UnitPrice ?? 0) <= 0 && stockTicket.TicketType != "RETURN_SUPPLIER")
                     item.UnitPrice = bp.CostPrice;
 
-                var isOutwardAtCost = stockTicket.TicketType == "SALE" || stockTicket.TicketType == "WRITE_OFF" || stockTicket.TicketType == "TRANSFER";
-                var effectiveUnitPrice = isOutwardAtCost ? bp.CostPrice : (item.UnitPrice ?? bp.CostPrice);
+                var effectiveUnitPrice = item.UnitPrice ?? bp.CostPrice;
 
                 try
                 {
@@ -989,7 +991,6 @@ public class OutwardInventoryService : IOutwardInventoryService
                     .FirstOrDefaultAsync(bp2 => bp2.BranchProductId == item.BranchProductId);
                 if (updatedBp != null)
                 {
-                    await _context.Entry(updatedBp).ReloadAsync();
                     item.SystemQuantity = updatedBp.ActualStock + item.Discrepancy;
                     item.ActualQuantity = updatedBp.ActualStock;
                 }
@@ -1177,8 +1178,7 @@ public class OutwardInventoryService : IOutwardInventoryService
                         // -> dòng hủy ghi +discrepancy (nhận hàng về lại kho do hủy phiếu).
                         // Phải cùng DbTransaction với rollback tồn kho. Không có dòng này ->
                         // báo cáo xuất nhập tồn vẫn tính số xuất gốc (sai) & thẻ kho không thấy movement hủy.
-                        var isOutwardAtCost = stockTicket.TicketType == "SALE" || stockTicket.TicketType == "WRITE_OFF" || stockTicket.TicketType == "TRANSFER";
-                        var cancelUnitPrice = isOutwardAtCost ? item.BranchProduct.CostPrice : (item.UnitPrice ?? item.BranchProduct.CostPrice);
+                        var cancelUnitPrice = item.UnitPrice ?? 0m;
                         _context.InventoryLedgers.Add(new InventoryLedger
                         {
                             LedgerId = Guid.NewGuid(),
@@ -1332,7 +1332,7 @@ th {{ background: #f0f0f0; }}
 
     // ========== PRIVATE HELPERS ==========
 
-    private static OutwardInventoryResponseDto MapToResponse(StockTicket stockTicket, ClaimsPrincipal user, Invoice? invoice = null, ReturnOrder? returnOrder = null)
+    private static OutwardInventoryResponseDto MapToResponse(StockTicket stockTicket, ClaimsPrincipal user)
     {
         bool canConfirm = false;
         if (stockTicket.Status == "PENDING")
@@ -1344,19 +1344,6 @@ th {{ background: #f0f0f0; }}
 
             canConfirm = isOwner || hasConfirmPermission;
         }
-
-        // Tổng tiền hiển thị: nếu là phiếu đổi hàng, tổng tiền = tổng SP xuất (để hiển thị trong bảng items)
-        // ExchangeDeltaAmount = delta thực (thu thêm/hoàn lại), dùng cho "Thu thêm (Đổi chênh)"
-        bool isExchangeTicket = returnOrder != null && returnOrder.ExchangeItems.Any();
-        var totalAmount = invoice != null
-            ? invoice.TotalAmount
-            : (returnOrder != null
-                ? returnOrder.ExchangeItems.Sum(ei => ei.Quantity * ei.UnitPrice)
-                : stockTicket.TotalAmount);
-        decimal? exchangeDeltaAmount = isExchangeTicket ? (returnOrder!.DeltaAmount ?? 0m) : null;
-
-        var availableInvoiceItems = invoice?.InvoiceItems?.ToList() ?? new List<InvoiceItem>();
-        var availableExchangeItems = returnOrder?.ExchangeItems?.ToList() ?? new List<ExchangeItem>();
 
         return new OutwardInventoryResponseDto
         {
@@ -1379,86 +1366,19 @@ th {{ background: #f0f0f0; }}
             CancelledBy = stockTicket.CancelledBy,
             CancelReason = stockTicket.CancelReason,
             CanConfirm = canConfirm,
-            TotalAmount = totalAmount,
-            IsExchangeTicket = isExchangeTicket,
-            ExchangeDeltaAmount = exchangeDeltaAmount,
-            Items = stockTicket.StockTicketItems?.Select(item =>
+            Items = stockTicket.StockTicketItems?.Select(item => new OutwardInventoryItemResponseDto
             {
-                var invItem = availableInvoiceItems.FirstOrDefault(ii => 
-                    ii.BranchProductId == item.BranchProductId && 
-                    ii.Quantity * (ii.ConvertValue ?? 1m) == item.Discrepancy);
-                if (invItem == null)
-                    invItem = availableInvoiceItems.FirstOrDefault(ii => ii.BranchProductId == item.BranchProductId);
-                if (invItem != null)
-                    availableInvoiceItems.Remove(invItem);
-
-                var exItem = availableExchangeItems.FirstOrDefault(ei => 
-                    ei.BranchProductId == item.BranchProductId && 
-                    ei.Quantity * (ei.ConversionRate > 0 ? ei.ConversionRate : 1m) == item.Discrepancy);
-                if (exItem == null)
-                    exItem = availableExchangeItems.FirstOrDefault(ei => ei.BranchProductId == item.BranchProductId);
-                if (exItem != null)
-                    availableExchangeItems.Remove(exItem);
-
-                var baseUnit = item.BranchProduct?.Product?.BaseUnit ?? item.UnitName ?? "";
-                string selectedUnit = baseUnit;
-                decimal convertValue = 1m;
-                decimal saleQty = item.Discrepancy;
-                decimal sellPrice = (item.UnitPrice ?? 0) > 0 ? item.UnitPrice.Value : (item.BranchProduct?.CostPrice ?? 0);
-                decimal totalPrice = item.Discrepancy * sellPrice;
-
-                if (invItem != null)
-                {
-                    selectedUnit = invItem.SelectedUnit ?? item.UnitName ?? baseUnit;
-                    convertValue = invItem.ConvertValue ?? 1m;
-                    saleQty = invItem.Quantity;
-                    sellPrice = invItem.SellPrice;
-                    totalPrice = invItem.Quantity * invItem.SellPrice;
-                }
-                else if (exItem != null)
-                {
-                    convertValue = exItem.ConversionRate > 0 ? exItem.ConversionRate : 1m;
-                    var pcu = item.BranchProduct?.Product?.ProductConversionUnits?.FirstOrDefault(u => u.ConvertValue == convertValue);
-                    selectedUnit = pcu?.UnitName ?? (convertValue > 1 ? "đơn vị quy đổi" : baseUnit);
-                    saleQty = exItem.Quantity;
-                    sellPrice = exItem.UnitPrice;
-                    totalPrice = exItem.Quantity * exItem.UnitPrice;
-                }
-                else if (item.BranchProduct?.Product?.ProductConversionUnits != null && item.BranchProduct.Product.ProductConversionUnits.Any())
-                {
-                    var matchedPcu = item.BranchProduct.Product.ProductConversionUnits
-                        .FirstOrDefault(u => (u.Price > 0 && Math.Abs(u.Price - (item.UnitPrice ?? 0)) < 0.01m)
-                            || (u.ConvertValue > 1 && item.Discrepancy % u.ConvertValue == 0 && u.Price > 0));
-                    if (matchedPcu != null)
-                    {
-                        selectedUnit = matchedPcu.UnitName;
-                        convertValue = matchedPcu.ConvertValue;
-                        saleQty = item.Discrepancy / convertValue;
-                        sellPrice = matchedPcu.Price;
-                        totalPrice = saleQty * sellPrice;
-                    }
-                }
-
-                return new OutwardInventoryItemResponseDto
-                {
-                    TicketItemId = item.TicketItemId,
-                    BranchProductId = item.BranchProductId,
-                    ProductId = item.BranchProduct?.ProductId ?? Guid.Empty,
-                    ProductCode = item.BranchProduct?.Product?.ProductCode ?? string.Empty,
-                    ProductName = item.BranchProduct?.Product?.ProductName ?? string.Empty,
-                    SystemQuantity = item.SystemQuantity,
-                    Quantity = item.Discrepancy,
-                    ActualQuantity = item.ActualQuantity,
-                    UnitPrice = sellPrice,
-                    UnitName = selectedUnit,
-                    SelectedUnit = selectedUnit,
-                    BaseUnit = baseUnit,
-                    ConvertValue = convertValue,
-                    SaleQuantity = saleQty,
-                    SellPrice = sellPrice,
-                    TotalPrice = totalPrice,
-                    InwardTicketItemId = item.InwardTicketItemId
-                };
+                TicketItemId = item.TicketItemId,
+                BranchProductId = item.BranchProductId,
+                ProductId = item.BranchProduct?.ProductId ?? Guid.Empty,
+                ProductCode = item.BranchProduct?.Product?.ProductCode ?? string.Empty,
+                ProductName = item.BranchProduct?.Product?.ProductName ?? string.Empty,
+                SystemQuantity = item.SystemQuantity,
+                Quantity = item.Discrepancy,
+                ActualQuantity = item.ActualQuantity,
+                UnitPrice = (item.UnitPrice ?? 0) > 0 ? item.UnitPrice : (item.BranchProduct?.CostPrice ?? 0),
+                UnitName = item.UnitName ?? item.BranchProduct?.Product?.BaseUnit,
+                InwardTicketItemId = item.InwardTicketItemId
             }).ToList() ?? new()
         };
     }

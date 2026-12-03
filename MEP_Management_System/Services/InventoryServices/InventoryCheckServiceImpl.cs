@@ -18,12 +18,12 @@ public class InventoryCheckServiceImpl : IInventoryCheckService
 {
     private readonly MEPDatabaseContext _context;
     private readonly ICurrentBranchAccessor _currentBranch;
-    private readonly IHubContext<MepHub> _hub;
+    private readonly IHubContext<InventoryHub> _hub;
 
     public InventoryCheckServiceImpl(
         MEPDatabaseContext context,
         ICurrentBranchAccessor currentBranch,
-        IHubContext<MepHub> hub)
+        IHubContext<InventoryHub> hub)
     {
         _context = context;
         _currentBranch = currentBranch;
@@ -40,62 +40,24 @@ public class InventoryCheckServiceImpl : IInventoryCheckService
 
     private static DateTime UtcNow() => DateTime.SpecifyKind(DateTime.UtcNow, DateTimeKind.Unspecified);
 
-    private async Task TryWriteSystemLog(Guid userId, string action, string tableName,
-        string entityType, Guid entityId, string description)
-    {
-        try
-        {
-            var log = new SystemLog
-            {
-                LogId = Guid.NewGuid(),
-                UserId = userId,
-                Action = action,
-                TableName = tableName,
-                EntityType = entityType,
-                EntityId = entityId,
-                Description = description,
-                Level = "INFO",
-                Source = "InventoryCheckService",
-                Timestamp = DateTime.UtcNow
-            };
-            _context.SystemLogs.Add(log);
-            await _context.SaveChangesAsync();
-        }
-        catch
-        {
-            // Silent — khong lam fail request chinh
-        }
-    }
-
     public async Task<ApiResponse<PaginatedResponse<InventoryCheckResponseDto>>> GetInventoryChecksAsync(
-        ClaimsPrincipal user, Guid? branchId, string? ticketCode, string? status, DateTime? fromDate, DateTime? toDate,
+        ClaimsPrincipal user, Guid? branchId, string? status, DateTime? fromDate, DateTime? toDate,
         int pageNumber, int pageSize)
     {
         var list = _context.StockTickets
             .AsNoTracking()
             .Include(st => st.User)
-            .Include(st => st.AssigneeUser)
-            .Include(st => st.RecountRequestedByUser)
-            .Include(st => st.StockTicketItems)
             .Where(st => st.TicketType == "INVENTORY_CHECK");
 
-        if (branchId.HasValue)
+        if (!IsOwner(user))
         {
+            if (!branchId.HasValue)
+                throw new UnauthorizedAccessException("JWT token is missing or invalid");
             list = list.Where(st => st.BranchId == branchId.Value);
-        }
-        else if (!IsOwner(user))
-        {
-            throw new UnauthorizedAccessException("JWT token is missing or invalid");
         }
 
         if (!string.IsNullOrWhiteSpace(status))
             list = list.Where(st => st.Status == status);
-
-        if (!string.IsNullOrWhiteSpace(ticketCode))
-        {
-            var codeUpper = ticketCode.ToUpper();
-            list = list.Where(st => st.TicketCode != null && st.TicketCode.ToUpper().Contains(codeUpper));
-        }
 
         if (fromDate.HasValue)
         {
@@ -139,18 +101,14 @@ public class InventoryCheckServiceImpl : IInventoryCheckService
         var stockTicketQuery = _context.StockTickets
             .AsNoTracking()
             .Include(st => st.User)
-            .Include(st => st.AssigneeUser)
-            .Include(st => st.RecountRequestedByUser)
             .Include(st => st.StockTicketItems).ThenInclude(item => item.BranchProduct).ThenInclude(bp => bp.Product)
             .Where(st => st.StockTicketId == id && st.TicketType == "INVENTORY_CHECK");
 
-        if (branchId.HasValue)
+        if (!IsOwner(user))
         {
+            if (branchId == null)
+                throw new UnauthorizedAccessException("JWT token is missing or invalid");
             stockTicketQuery = stockTicketQuery.Where(st => st.BranchId == branchId.Value);
-        }
-        else if (!IsOwner(user))
-        {
-            throw new UnauthorizedAccessException("JWT token is missing or invalid");
         }
 
         var stockTicket = await stockTicketQuery.FirstOrDefaultAsync();
@@ -206,11 +164,10 @@ public class InventoryCheckServiceImpl : IInventoryCheckService
                 BranchId = resolvedBranchId.Value,
                 UserId = currentUserId.Value,
                 TicketType = "INVENTORY_CHECK",
-                Status = "Draft",
+                Status = "PENDING",
                 Notes = dto.Note ?? dto.Reason,
                 Reason = dto.Reason,
-                CreatedAt = currentTime,
-                AssigneeUserId = dto.AssigneeUserId // Save AssigneeUserId
+                CreatedAt = currentTime
             };
 
             _context.StockTickets.Add(stockTicket);
@@ -248,60 +205,7 @@ public class InventoryCheckServiceImpl : IInventoryCheckService
             }
 
             await _context.SaveChangesAsync();
-            
-            // Create a notification for the created inventory check
-            // 1. Broadcast notification for everyone in the branch
-            var broadcastMsg = $"Phiếu kiểm kê mới {ticketCode} đã được tạo.";
-            var broadcastNotification = new Notification
-            {
-                NotificationId = Guid.NewGuid(),
-                Type = NotificationType.Created,
-                RecipientUserId = null, // Broadcast to branch
-                BranchId = resolvedBranchId.Value,
-                ReferenceId = stockTicket.StockTicketId,
-                ReferenceType = "InventoryCheck",
-                TriggeredByUserId = currentUserId.Value,
-                Message = broadcastMsg,
-                IsRead = false,
-                CreatedAt = currentTime
-            };
-            
-            _context.Notifications.Add(broadcastNotification);
-
-            // 2. Assigned notification specifically for the assignee (if any and not the creator)
-            var recipient = dto.AssigneeUserId;
-            if (recipient.HasValue && recipient.Value != currentUserId.Value)
-            {
-                var assignedNotification = new Notification
-                {
-                    NotificationId = Guid.NewGuid(),
-                    Type = NotificationType.Assigned,
-                    RecipientUserId = recipient.Value,
-                    BranchId = resolvedBranchId.Value,
-                    ReferenceId = stockTicket.StockTicketId,
-                    ReferenceType = "InventoryCheck",
-                    TriggeredByUserId = currentUserId.Value,
-                    Message = $"Bạn được phân công phiếu kiểm kê {ticketCode}.",
-                    IsRead = false,
-                    CreatedAt = currentTime.AddSeconds(1) // slightly after to avoid sorting clashes
-                };
-                _context.Notifications.Add(assignedNotification);
-            }
-            
-            await _context.SaveChangesAsync();
-            
-            // Trigger a silent refresh on the frontend without a toast
-            await _hub.Clients.All.SendAsync("SilentNotification");
-            
             await transaction.CommitAsync();
-
-            await TryWriteSystemLog(
-                currentUserId.Value,
-                "CREATE_INVENTORY_CHECK",
-                "stock_tickets",
-                "InventoryCheck",
-                stockTicket.StockTicketId,
-                $"Tạo phiếu kiểm kê kho {stockTicket.TicketCode}");
 
             return new ApiResponse<object>
             {
@@ -324,13 +228,11 @@ public class InventoryCheckServiceImpl : IInventoryCheckService
             .Include(st => st.StockTicketItems)
             .Where(st => st.StockTicketId == id && st.TicketType == "INVENTORY_CHECK");
 
-        if (branchId.HasValue)
+        if (!IsOwner(user))
         {
+            if (branchId == null)
+                throw new UnauthorizedAccessException("JWT token is missing or invalid");
             stockTicketQuery = stockTicketQuery.Where(st => st.BranchId == branchId.Value);
-        }
-        else if (!IsOwner(user))
-        {
-            throw new UnauthorizedAccessException("JWT token is missing or invalid");
         }
 
         var stockTicket = await stockTicketQuery.FirstOrDefaultAsync();
@@ -338,28 +240,16 @@ public class InventoryCheckServiceImpl : IInventoryCheckService
         if (stockTicket == null)
             throw new KeyNotFoundException($"Khong tim thay phieu kiem ke voi ID: {id}");
 
-        if (stockTicket.Status == "Cancelled")
+        if (stockTicket.Status == "CANCELLED")
             throw new BusinessException("Cannot update cancelled ticket", "Phieu da bi huy. Khong the chinh sua.");
 
-        if (stockTicket.Status == "Completed")
+        if (stockTicket.Status == "COMPLETED")
             throw new BusinessException("Cannot update completed ticket", "Phieu da duyet. Khong the chinh sua.");
 
         if (dto.Note != null) stockTicket.Notes = dto.Note;
         if (dto.Reason != null) stockTicket.Reason = dto.Reason;
-        if (dto.AssigneeUserId.HasValue) stockTicket.AssigneeUserId = dto.AssigneeUserId;
 
         await _context.SaveChangesAsync();
-
-        if (currentUserId.HasValue)
-        {
-            await TryWriteSystemLog(
-                currentUserId.Value,
-                "UPDATE_INVENTORY_CHECK",
-                "stock_tickets",
-                "InventoryCheck",
-                stockTicket.StockTicketId,
-                $"Cập nhật phiếu kiểm kê kho {stockTicket.TicketCode}");
-        }
         return new ApiResponse<InventoryCheckResponseDto> { Success = true, Message = "Inventory check updated successfully", Data = MapToInventoryCheckResponse(stockTicket) };
     }
 
@@ -370,13 +260,11 @@ public class InventoryCheckServiceImpl : IInventoryCheckService
             .Include(st => st.StockTicketItems)
             .Where(st => st.StockTicketId == id && st.TicketType == "INVENTORY_CHECK");
 
-        if (branchId.HasValue)
+        if (!IsOwner(user))
         {
+            if (branchId == null)
+                throw new UnauthorizedAccessException("JWT token is missing or invalid");
             stockTicketQuery = stockTicketQuery.Where(st => st.BranchId == branchId.Value);
-        }
-        else if (!IsOwner(user))
-        {
-            throw new UnauthorizedAccessException("JWT token is missing or invalid");
         }
 
         var stockTicket = await stockTicketQuery.FirstOrDefaultAsync();
@@ -384,10 +272,10 @@ public class InventoryCheckServiceImpl : IInventoryCheckService
         if (stockTicket == null)
             throw new KeyNotFoundException($"Khong tim thay phieu kiem ke voi ID: {id}");
 
-        if (stockTicket.Status == "Cancelled")
+        if (stockTicket.Status == "CANCELLED")
             throw new BusinessException("Cannot fill quantities for cancelled ticket", "Phieu da bi huy.");
 
-        if (stockTicket.Status == "Completed")
+        if (stockTicket.Status == "COMPLETED")
             throw new BusinessException("Cannot fill quantities for completed ticket", "Phieu da duyet.");
 
         if (dto.Quantities == null || dto.Quantities.Count == 0)
@@ -403,21 +291,8 @@ public class InventoryCheckServiceImpl : IInventoryCheckService
                 // Notes is not a property of StockTicketItem - store in DiscrepancyNote via a separate mechanism if needed
             }
         }
-        
-        stockTicket.Status = "WaitingForApproval";
 
         await _context.SaveChangesAsync();
-
-        if (currentUserId.HasValue)
-        {
-            await TryWriteSystemLog(
-                currentUserId.Value,
-                "FILL_INVENTORY_CHECK",
-                "stock_tickets",
-                "InventoryCheck",
-                stockTicket.StockTicketId,
-                $"Nhập số lượng kiểm đếm cho phiếu {stockTicket.TicketCode}");
-        }
         return new ApiResponse<InventoryCheckResponseDto> { Success = true, Message = "Actual quantities filled successfully", Data = MapToInventoryCheckResponse(stockTicket) };
     }
 
@@ -432,13 +307,11 @@ public class InventoryCheckServiceImpl : IInventoryCheckService
                 .Include(st => st.StockTicketItems).ThenInclude(item => item.BranchProduct)
                 .Where(st => st.StockTicketId == id && st.TicketType == "INVENTORY_CHECK");
 
-            if (branchId.HasValue)
+            if (!IsOwner(user))
             {
+                if (branchId == null)
+                    throw new UnauthorizedAccessException("JWT token is missing or invalid");
                 stockTicketQuery = stockTicketQuery.Where(st => st.BranchId == branchId.Value);
-            }
-            else if (!IsOwner(user))
-            {
-                throw new UnauthorizedAccessException("JWT token is missing or invalid");
             }
 
             var stockTicket = await stockTicketQuery.FirstOrDefaultAsync();
@@ -446,34 +319,27 @@ public class InventoryCheckServiceImpl : IInventoryCheckService
             if (stockTicket == null)
                 throw new KeyNotFoundException($"Khong tim thay phieu kiem ke voi ID: {id}");
 
-            if (stockTicket.Status == "Completed")
+            if (stockTicket.Status == "COMPLETED")
                 throw new BusinessException("Ticket already approved", "Phieu da duoc duyet.");
 
-            if (stockTicket.Status == "Cancelled")
+            if (stockTicket.Status == "CANCELLED")
                 throw new BusinessException("Cannot approve cancelled ticket", "Phieu da bi huy.");
 
-            // ActualQuantity is a non-nullable decimal, so checking for null is invalid.
-            // If items lack actual quantities, they will have the default value or we rely on FillActualQuantities to populate them.
+            var missingActuals = stockTicket.StockTicketItems.Where(i => i.ActualQuantity == null).ToList();
+            if (missingActuals.Any())
+                throw new BusinessException("Cannot approve: some items still lack actual quantities", $"Con {missingActuals.Count} san pham chua nhap so luong thuc te.");
+
             foreach (var item in stockTicket.StockTicketItems)
             {
-                var currentBp = await _context.BranchProducts.AsNoTracking().FirstOrDefaultAsync(bp => bp.BranchProductId == item.BranchProductId);
-                var currentActualStock = currentBp?.ActualStock ?? 0;
-                var actualQtyChange = item.ActualQuantity - currentActualStock;
+                var qtyChange = item.ActualQuantity - item.SystemQuantity;
 
                 await _context.Database.ExecuteSqlInterpolatedAsync($@"
                     UPDATE branch_products
                     SET actual_stock = {item.ActualQuantity},
-                        available_stock = available_stock + {actualQtyChange}
+                        available_stock = available_stock + {qtyChange}
                     WHERE branch_product_id = {item.BranchProductId}");
 
                 var updatedBp = await _context.BranchProducts.FirstOrDefaultAsync(bp => bp.BranchProductId == item.BranchProductId);
-                if (updatedBp != null)
-                {
-                    await _context.Entry(updatedBp).ReloadAsync();
-                }
-
-                item.SystemQuantity = currentActualStock;
-                item.Discrepancy = actualQtyChange;
 
                 var ledger = new InventoryLedger
                 {
@@ -484,9 +350,9 @@ public class InventoryCheckServiceImpl : IInventoryCheckService
                     DocId = stockTicket.StockTicketId,
                     DocCode = stockTicket.TicketCode,
                     TransactionTime = DateTime.UtcNow,
-                    QtyChange = actualQtyChange,
+                    QtyChange = qtyChange,
                     UnitCostPrice = Math.Round(item.UnitPrice ?? 0, 4),
-                    TotalCostValue = Math.Round(actualQtyChange * (item.UnitPrice ?? 0), 4),
+                    TotalCostValue = Math.Round(qtyChange * (item.UnitPrice ?? 0), 4),
                     StockAfter = updatedBp?.ActualStock ?? 0,
                     AvgCostAfter = Math.Round(updatedBp?.CostPrice ?? (item.UnitPrice ?? 0), 4),
                     CreatedAt = DateTime.UtcNow
@@ -494,20 +360,12 @@ public class InventoryCheckServiceImpl : IInventoryCheckService
                 _context.InventoryLedgers.Add(ledger);
             }
 
-            stockTicket.Status = "Completed";
+            stockTicket.Status = "COMPLETED";
             stockTicket.CompletedAt = DateTime.UtcNow;
             stockTicket.ConfirmedBy = currentUserId;
 
             await _context.SaveChangesAsync();
             await transaction.CommitAsync();
-
-            await TryWriteSystemLog(
-                currentUserId.Value,
-                "APPROVE_INVENTORY_CHECK",
-                "stock_tickets",
-                "InventoryCheck",
-                stockTicket.StockTicketId,
-                $"Duyệt phiếu kiểm kê kho {stockTicket.TicketCode}");
 
             return new ApiResponse<object>
             {
@@ -538,13 +396,11 @@ public class InventoryCheckServiceImpl : IInventoryCheckService
             var stockTicketQuery = _context.StockTickets
                 .Where(st => st.StockTicketId == id && st.TicketType == "INVENTORY_CHECK");
 
-            if (branchId.HasValue)
+            if (!IsOwner(user))
             {
+                if (branchId == null)
+                    throw new UnauthorizedAccessException("JWT token is missing or invalid");
                 stockTicketQuery = stockTicketQuery.Where(st => st.BranchId == branchId.Value);
-            }
-            else if (!IsOwner(user))
-            {
-                throw new UnauthorizedAccessException("JWT token is missing or invalid");
             }
 
             var stockTicket = await stockTicketQuery.FirstOrDefaultAsync();
@@ -552,70 +408,24 @@ public class InventoryCheckServiceImpl : IInventoryCheckService
             if (stockTicket == null)
                 throw new KeyNotFoundException($"Khong tim thay phieu kiem ke voi ID: {id}");
 
-            if (stockTicket.Status == "Cancelled")
+            if (stockTicket.Status == "CANCELLED")
                 throw new BusinessException("Cannot reject/recount cancelled ticket", "Phieu da bi huy.");
 
-            if (dto.IsRecount)
-            {
-                stockTicket.Status = "Draft";
-                stockTicket.RecountNumber += 1;
-                stockTicket.RecountRequestedAt = DateTime.UtcNow;
-                stockTicket.RecountRequestedByUserId = currentUserId;
-                stockTicket.RecountReason = dto.Note;
-                stockTicket.Notes = dto.Note ?? stockTicket.Notes;
-            }
-            else
-            {
-                stockTicket.Status = "Cancelled";
-                stockTicket.CancelledAt = DateTime.UtcNow;
-                stockTicket.CancelledBy = currentUserId;
-                stockTicket.CancelReason = dto.Note;
-                stockTicket.Notes = dto.Note ?? stockTicket.Notes;
-            }
-
-            if (dto.IsRecount)
-            {
-                var recountNotification = new Notification
-                {
-                    NotificationId = Guid.NewGuid(),
-                    Type = NotificationType.RecountRequested,
-                    RecipientUserId = stockTicket.UserId,
-                    BranchId = stockTicket.BranchId,
-                    ReferenceId = stockTicket.StockTicketId,
-                    ReferenceType = "InventoryCheck",
-                    TriggeredByUserId = currentUserId.Value,
-                    Message = $"Phiếu kiểm kê {stockTicket.TicketCode} đã bị yêu cầu đếm lại (Lần {stockTicket.RecountNumber}). Lý do: {dto.Note}",
-                    IsRead = false,
-                    CreatedAt = DateTime.UtcNow
-                };
-                _context.Notifications.Add(recountNotification);
-            }
+            stockTicket.Status = dto.IsRecount ? "PENDING" : "REJECTED";
+            stockTicket.CompletedAt = DateTime.UtcNow;
+            stockTicket.ConfirmedBy = currentUserId;
+            stockTicket.Notes = dto.Note ?? stockTicket.Notes;
 
             await _context.SaveChangesAsync();
             await transaction.CommitAsync();
-
-            if (dto.IsRecount)
-            {
-                await _hub.Clients.All.SendAsync("SilentNotification");
-            }
-
-            await TryWriteSystemLog(
-                currentUserId.Value,
-                "REJECT_INVENTORY_CHECK",
-                "stock_tickets",
-                "InventoryCheck",
-                stockTicket.StockTicketId,
-                dto.IsRecount
-                    ? $"Yêu cầu đếm lại phiếu kiểm kê {stockTicket.TicketCode} (Lần {stockTicket.RecountNumber})"
-                    : $"Từ chối/hủy phiếu kiểm kê {stockTicket.TicketCode}");
 
             return new ApiResponse<object>
             {
                 Success = true,
                 Message = dto.IsRecount
-                    ? $"Yêu cầu kiểm kê lại thành công (Lần {stockTicket.RecountNumber}). Phiếu trả về trạng thái Draft."
-                    : "Từ chối phiếu kiểm kê thành công.",
-                Data = new { TicketId = stockTicket.StockTicketId, TicketCode = stockTicket.TicketCode, Status = stockTicket.Status, RecountNumber = stockTicket.RecountNumber }
+                    ? "Yeu cau kiem ke lai thanh cong. Phieu tra ve trang thai PENDING."
+                    : "Tu choi phieu kiem ke thanh cong.",
+                Data = new { TicketId = stockTicket.StockTicketId, TicketCode = stockTicket.TicketCode, Status = stockTicket.Status }
             };
         }
         catch
@@ -637,13 +447,11 @@ public class InventoryCheckServiceImpl : IInventoryCheckService
             var stockTicketQuery = _context.StockTickets
                 .Where(st => st.StockTicketId == id && st.TicketType == "INVENTORY_CHECK");
 
-            if (branchId.HasValue)
+            if (!IsOwner(user))
             {
+                if (branchId == null)
+                    throw new UnauthorizedAccessException("JWT token is missing or invalid");
                 stockTicketQuery = stockTicketQuery.Where(st => st.BranchId == branchId.Value);
-            }
-            else if (!IsOwner(user))
-            {
-                throw new UnauthorizedAccessException("JWT token is missing or invalid");
             }
 
             var stockTicket = await stockTicketQuery.FirstOrDefaultAsync();
@@ -651,24 +459,16 @@ public class InventoryCheckServiceImpl : IInventoryCheckService
             if (stockTicket == null)
                 throw new KeyNotFoundException($"Khong tim thay phieu kiem ke voi ID: {id}");
 
-            if (stockTicket.Status?.Equals("Cancelled", StringComparison.OrdinalIgnoreCase) == true)
+            if (stockTicket.Status?.ToUpperInvariant() == "CANCELLED")
                 throw new BusinessException("Ticket already cancelled", "Phieu da duoc huy truoc do.");
 
-            stockTicket.Status = "Cancelled";
+            stockTicket.Status = "CANCELLED";
             stockTicket.CancelledAt = DateTime.UtcNow;
             stockTicket.CancelledBy = currentUserId;
             stockTicket.CancelReason = dto?.CancelReason;
 
             await _context.SaveChangesAsync();
             await transaction.CommitAsync();
-
-            await TryWriteSystemLog(
-                currentUserId.Value,
-                "CANCEL_INVENTORY_CHECK",
-                "stock_tickets",
-                "InventoryCheck",
-                stockTicket.StockTicketId,
-                $"Hủy phiếu kiểm kê {stockTicket.TicketCode}");
 
             return new ApiResponse<object>
             {
@@ -690,13 +490,11 @@ public class InventoryCheckServiceImpl : IInventoryCheckService
             .Include(st => st.StockTicketItems)
             .Where(st => st.StockTicketId == id && st.TicketType == "INVENTORY_CHECK");
 
-        if (branchId.HasValue)
+        if (!IsOwner(user))
         {
+            if (branchId == null)
+                throw new UnauthorizedAccessException("JWT token is missing or invalid");
             stockTicketQuery = stockTicketQuery.Where(st => st.BranchId == branchId.Value);
-        }
-        else if (!IsOwner(user))
-        {
-            throw new UnauthorizedAccessException("JWT token is missing or invalid");
         }
 
         var stockTicket = await stockTicketQuery.FirstOrDefaultAsync();
@@ -704,31 +502,16 @@ public class InventoryCheckServiceImpl : IInventoryCheckService
         if (stockTicket == null)
             throw new KeyNotFoundException($"Khong tim thay phieu kiem ke voi ID: {id}");
 
-        if (stockTicket.Status == "Cancelled")
+        if (stockTicket.Status == "CANCELLED")
             throw new BusinessException("Cannot update reasons for cancelled ticket", "Phieu da bi huy.");
 
         foreach (var reasonItem in dto.DiscrepancyReasons)
         {
             var ticketItem = stockTicket.StockTicketItems.FirstOrDefault(ti => ti.TicketItemId == reasonItem.TicketItemId);
-            if (ticketItem != null)
-            {
-                ticketItem.Notes = reasonItem.Reason;
-            }
+            // Notes field not available on StockTicketItem - reason is stored in the dto
         }
 
         await _context.SaveChangesAsync();
-
-        var currentUserId = GetCurrentUserId(user);
-        if (currentUserId.HasValue)
-        {
-            await TryWriteSystemLog(
-                currentUserId.Value,
-                "UPDATE_INVENTORY_CHECK_REASON",
-                "stock_tickets",
-                "InventoryCheck",
-                stockTicket.StockTicketId,
-                $"Cập nhật lý do chênh lệch phiếu kiểm kê {stockTicket.TicketCode}");
-        }
         return new ApiResponse<InventoryCheckResponseDto> { Success = true, Message = "Discrepancy reasons updated successfully", Data = MapToInventoryCheckResponse(stockTicket) };
     }
 
@@ -805,139 +588,52 @@ th {{ background: #f0f0f0; }}
         if (branchId.HasValue)
             query = query.Where(st => st.BranchId == branchId.Value);
 
-        var pending = await query.CountAsync(st => st.Status == "Draft");
-        var completed = await query.CountAsync(st => st.Status == "Completed");
-        var waiting = await query.CountAsync(st => st.Status == "WaitingForApproval");
-        var cancelled = await query.CountAsync(st => st.Status == "Cancelled");
+        var pending = await query.CountAsync(st => st.Status == "PENDING");
+        var completed = await query.CountAsync(st => st.Status == "COMPLETED");
+        var rejected = await query.CountAsync(st => st.Status == "REJECTED");
+        var cancelled = await query.CountAsync(st => st.Status == "CANCELLED");
 
         return new ApiResponse<object>
         {
             Success = true,
             Message = "Counters retrieved successfully",
-            Data = new { Pending = pending, Completed = completed, Waiting = waiting, Cancelled = cancelled, Total = pending + completed + waiting + cancelled }
+            Data = new { Pending = pending, Completed = completed, Rejected = rejected, Cancelled = cancelled, Total = pending + completed + rejected + cancelled }
         };
     }
 
-    public async Task<ApiResponse<object>> GetAssigneesAsync(ClaimsPrincipal user, Guid? branchId)
+    public async Task<ApiResponse<object>> GetNotificationsAsync(ClaimsPrincipal user, Guid? branchId)
     {
         if (!branchId.HasValue)
-            return new ApiResponse<object> { Success = false, Message = "Missing branch ID" };
+            throw new BusinessException("Khong xac dinh duoc chi nhanh.");
 
-        var users = await _context.Users
-            .AsNoTracking()
-            .Where(u => u.IsActive == 1 && u.DeletedAt == null && u.Status != "DELETED" && u.Status != "PERMANENT_DELETED" && u.Status != "SUSPENDED" && u.Status != "BANNED")
-            .Where(u => !u.FullName.EndsWith("(Đã xóa)")
-                     && !u.Email.StartsWith("deleted_")
-                     && !u.Email.StartsWith("del_")
-                     && !u.Email.EndsWith("@mep.deleted")
-                     && !u.Roles.Any(r => r.RoleName == "Admin"))
-            .Where(u => 
-                u.StaffAssignments.Any(sa => sa.BranchId == branchId.Value) || 
-                u.DefaultBranchId == branchId.Value ||
-                _context.Branches.Any(b => b.BranchId == branchId.Value && b.ManagerUserId == u.UserId)
-            )
-            .Where(u =>
-                u.Roles.Any(r => r.RoleName == "Owner") ||
-                u.UserPermissions.Any(up => up.Permission.PermissionCode == "STOCK_CHECK_COUNT" && up.IsGranted == true) ||
-                (u.Roles.Any(r => r.Permissions.Any(p => p.PermissionCode == "STOCK_CHECK_COUNT"))
-                 && !u.UserPermissions.Any(up => up.Permission.PermissionCode == "STOCK_CHECK_COUNT" && up.IsGranted == false))
-            )
-            .Select(u => new
+        var completedChecks = await _context.StockTickets
+            .Where(st => st.TicketType == "INVENTORY_CHECK" && st.Status == "COMPLETED")
+            .OrderByDescending(st => st.CompletedAt)
+            .Take(20)
+            .Select(st => new
             {
-                UserId = u.UserId,
-                FullName = u.FullName,
-                Email = u.Email,
-                Username = u.Username
+                st.StockTicketId,
+                st.TicketCode,
+                st.CompletedAt,
+                DiscrepancyCount = st.StockTicketItems.Count(i => i.Discrepancy != 0)
             })
             .ToListAsync();
 
         return new ApiResponse<object>
         {
             Success = true,
-            Message = "Assignees retrieved successfully",
-            Data = users
-        };
-    }
-
-    public async Task<ApiResponse<object>> GetNotificationsAsync(ClaimsPrincipal user, Guid? branchId)
-    {
-        var currentUserId = GetCurrentUserId(user);
-        if (!currentUserId.HasValue)
-            throw new UnauthorizedAccessException("JWT token is missing or invalid");
-
-        // Fetch notifications for the current user and their branch (if applicable)
-        var query = _context.Notifications
-            .AsNoTracking()
-            .Include(n => n.RecipientUser)
-            .Include(n => n.TriggeredByUser)
-            .Include(n => n.InventoryCheck)
-            .Where(n => n.RecipientUserId == currentUserId.Value || (n.RecipientUserId == null && (!branchId.HasValue || n.BranchId == branchId.Value)));
-
-        var unreadCount = await query.CountAsync(n => !n.IsRead);
-
-        var items = await query
-            .OrderByDescending(n => n.CreatedAt)
-            .Take(50) // Adjust as needed
-            .ToListAsync();
-
-        var dtoList = items.Select(n => new NotificationDto
-        {
-            NotificationId = n.NotificationId,
-            Type = n.Type.ToString(),
-            TypeDisplay = n.Type.ToString(),
-            RecipientUserId = n.RecipientUserId,
-            RecipientUserName = n.RecipientUser?.FullName ?? n.RecipientUser?.Username,
-            BranchId = n.BranchId,
-            InventoryCheckId = n.InventoryCheckId,
-            InventoryCheckCode = n.InventoryCheck?.TicketCode,
-            ReferenceId = n.ReferenceId,
-            ReferenceType = n.ReferenceType,
-            TriggeredByUserId = n.TriggeredByUserId,
-            TriggeredByUserName = n.TriggeredByUser?.FullName ?? n.TriggeredByUser?.Username,
-            Message = n.Message,
-            IsRead = n.IsRead,
-            CreatedAt = n.CreatedAt
-        }).ToList();
-
-        return new ApiResponse<object>
-        {
-            Success = true,
             Message = "Notifications retrieved successfully",
-            Data = new { items = dtoList, totalCount = dtoList.Count, unreadCount = unreadCount }
+            Data = completedChecks
         };
     }
 
-    public async Task<ApiResponse<object>> MarkNotificationsAsReadAsync(ClaimsPrincipal user, List<Guid>? notificationIds, Guid? branchId)
+    public async Task<ApiResponse<object>> MarkNotificationsAsReadAsync(ClaimsPrincipal user, List<Guid> notificationIds, Guid? branchId)
     {
-        var currentUserId = GetCurrentUserId(user);
-        if (!currentUserId.HasValue)
-            throw new UnauthorizedAccessException("Khong the xac dinh nguoi dung tu token.");
-
-        IQueryable<Notification> query = _context.Notifications
-            .Where(n => (n.RecipientUserId == currentUserId.Value || (n.RecipientUserId == null && (!branchId.HasValue || n.BranchId == branchId.Value))) && !n.IsRead);
-
-        if (notificationIds != null && notificationIds.Any())
-        {
-            query = query.Where(n => notificationIds.Contains(n.NotificationId));
-        }
-
-        var notificationsToUpdate = await query.ToListAsync();
-
-        foreach (var notif in notificationsToUpdate)
-        {
-            notif.IsRead = true;
-        }
-
-        if (notificationsToUpdate.Any())
-        {
-            await _context.SaveChangesAsync();
-        }
-
         return new ApiResponse<object>
         {
             Success = true,
-            Message = $"Marked {notificationsToUpdate.Count} notifications as read.",
-            Data = new { Count = notificationsToUpdate.Count }
+            Message = $"Marked {notificationIds?.Count ?? 0} notifications as read.",
+            Data = new { Count = notificationIds?.Count ?? 0 }
         };
     }
 
@@ -954,21 +650,10 @@ th {{ background: #f0f0f0; }}
             CreatedByUserId = stockTicket.UserId,
             CreatedByUserName = stockTicket.User?.FullName ?? stockTicket.User?.Username,
             Notes = stockTicket.Notes,
-            AssigneeUserId = stockTicket.AssigneeUserId,
-            AssigneeUserName = stockTicket.AssigneeUser?.FullName ?? stockTicket.AssigneeUser?.Username,
             CreatedAt = stockTicket.CreatedAt ?? DateTime.UtcNow,
             CancelledAt = stockTicket.CancelledAt,
             CancelledByUserId = stockTicket.CancelledBy,
             CancelledReason = stockTicket.CancelReason,
-            RecountNumber = stockTicket.RecountNumber,
-            RecountRequestedAt = stockTicket.RecountRequestedAt,
-            RecountRequestedByUserId = stockTicket.RecountRequestedByUserId,
-            RecountRequestedByUserName = stockTicket.RecountRequestedByUser?.FullName ?? stockTicket.RecountRequestedByUser?.Username,
-            RecountReason = stockTicket.RecountReason,
-            TotalDiscrepancy = (stockTicket.Status == "WaitingForApproval" || stockTicket.Status == "Completed")
-                                && stockTicket.StockTicketItems != null 
-                ? (int?)stockTicket.StockTicketItems.Sum(x => x.Discrepancy)
-                : null,
             Details = stockTicket.StockTicketItems?.Select(item => new InventoryCheckDetailDto
             {
                 DetailId = item.TicketItemId,
@@ -976,11 +661,9 @@ th {{ background: #f0f0f0; }}
                 ProductCode = item.BranchProduct?.Product?.ProductCode ?? string.Empty,
                 ProductName = item.BranchProduct?.Product?.ProductName ?? string.Empty,
                 SystemQuantity = (int)item.SystemQuantity,
-                CurrentActualStock = (int)(item.BranchProduct?.ActualStock ?? 0),
                 ActualQuantity = (int)item.ActualQuantity,
                 Discrepancy = (int)item.Discrepancy,
-                IsCounted = stockTicket.Status != "Draft",
-                ReasonNote = item.Notes,
+                ReasonNote = null,
                 UnitName = item.UnitName ?? item.BranchProduct?.Product?.BaseUnit
             }).ToList() ?? new()
         };

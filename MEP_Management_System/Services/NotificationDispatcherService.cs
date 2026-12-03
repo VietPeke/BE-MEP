@@ -34,7 +34,7 @@ public class NotificationDispatcherService : BackgroundService
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        try { _logger.LogInformation("NotificationDispatcherService started. Scan every {Interval}", ScanInterval); } catch { }
+        _logger.LogInformation("NotificationDispatcherService started. Scan every {Interval}", ScanInterval);
 
         while (!stoppingToken.IsCancellationRequested)
         {
@@ -42,23 +42,16 @@ public class NotificationDispatcherService : BackgroundService
             {
                 await DispatchScheduledNotificationsAsync(stoppingToken);
             }
-            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
-            {
-                break;
-            }
             catch (Exception ex)
             {
-                if (!stoppingToken.IsCancellationRequested)
-                {
-                    try { _logger.LogError(ex, "Error in NotificationDispatcherService"); } catch { }
-                }
+                _logger.LogError(ex, "Error in NotificationDispatcherService");
             }
 
             try
             {
                 await Task.Delay(ScanInterval, stoppingToken);
             }
-            catch (OperationCanceledException)
+            catch (TaskCanceledException)
             {
                 break;
             }

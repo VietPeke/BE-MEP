@@ -112,7 +112,7 @@ public class ReturnServiceImpl : IReturnService
             .Include(r => r.Order).ThenInclude(o => o!.Customer)
             .Include(r => r.User)
             .Include(r => r.ReturnItems).ThenInclude(ri => ri.BranchProduct).ThenInclude(bp => bp!.Product).ThenInclude(p => p!.ProductConversionUnits)
-            .Include(r => r.ExchangeItems).ThenInclude(ei => ei.BranchProduct).ThenInclude(bp => bp!.Product).ThenInclude(p => p!.ProductConversionUnits)
+            .Include(r => r.ExchangeItems).ThenInclude(ei => ei.BranchProduct).ThenInclude(bp => bp!.Product)
             .FirstOrDefaultAsync(r => r.ReturnOrderId == id && r.Order!.BranchId == branchId);
 
         if (r == null) return null;
@@ -413,7 +413,7 @@ public class ReturnServiceImpl : IReturnService
             .Include(r => r.Order).ThenInclude(o => o!.Invoice)
             .Include(r => r.User)
             .Include(r => r.ReturnItems).ThenInclude(ri => ri.BranchProduct).ThenInclude(bp => bp!.Product).ThenInclude(p => p!.ProductConversionUnits)
-            .Include(r => r.ExchangeItems).ThenInclude(ei => ei.BranchProduct).ThenInclude(bp => bp!.Product).ThenInclude(p => p!.ProductConversionUnits)
+            .Include(r => r.ExchangeItems).ThenInclude(ei => ei.BranchProduct).ThenInclude(bp => bp!.Product)
             .FirstOrDefaultAsync(r => r.ReturnOrderId == id && r.Order!.BranchId == branchId);
 
         if (ret == null)
@@ -679,7 +679,7 @@ public class ReturnServiceImpl : IReturnService
                 .Include(r => r.Order).ThenInclude(o => o!.Invoice)
                 .Include(r => r.User)
                 .Include(r => r.ReturnItems).ThenInclude(ri => ri.BranchProduct).ThenInclude(bp => bp!.Product).ThenInclude(p => p!.ProductConversionUnits)
-                .Include(r => r.ExchangeItems).ThenInclude(ei => ei.BranchProduct).ThenInclude(bp => bp!.Product).ThenInclude(p => p!.ProductConversionUnits)
+                .Include(r => r.ExchangeItems).ThenInclude(ei => ei.BranchProduct).ThenInclude(bp => bp!.Product)
                 .FirstOrDefaultAsync(r => r.ReturnOrderId == ro.ReturnOrderId);
 
             return _mapper.Map<ReturnOrderDto>(full!);
@@ -1404,7 +1404,6 @@ public class ReturnServiceImpl : IReturnService
             TicketType = "SALE",
             Status = "COMPLETED",
             Notes = "Doi hang (Xuat giao) " + ret.ReturnCode,
-            TotalAmount = ret.DeltaAmount ?? 0,
             CreatedAt = DateTime.UtcNow,
             CompletedAt = DateTime.UtcNow
         };
@@ -1414,9 +1413,7 @@ public class ReturnServiceImpl : IReturnService
         {
             var bp = await _context.BranchProducts.Include(b => b.Product).FirstOrDefaultAsync(b => b.BranchProductId == ei.BranchProductId);
             if (bp == null) continue;
-            var convRate = ei.ConversionRate > 0 ? ei.ConversionRate : 1m;
-            var baseQty = ei.BaseQuantity > 0 ? ei.BaseQuantity : (ei.Quantity * convRate);
-            var netBaseUnitPrice = Math.Round(ei.UnitPrice / convRate, 4);
+            var baseQty = ei.BaseQuantity > 0 ? ei.BaseQuantity : ei.Quantity;
 
             _context.StockTicketItems.Add(new StockTicketItem
             {
@@ -1426,7 +1423,7 @@ public class ReturnServiceImpl : IReturnService
                 SystemQuantity = bp.ActualStock,
                 ActualQuantity = bp.ActualStock - baseQty,
                 Discrepancy = baseQty,
-                UnitPrice = netBaseUnitPrice,
+                UnitPrice = bp.CostPrice,
                 UnitName = bp.Product?.BaseUnit ?? ""
             });
 
