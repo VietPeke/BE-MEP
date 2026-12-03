@@ -114,8 +114,8 @@ public virtual DbSet<SupplierPayment> SupplierPayments { get; set; }
     {
         if (!optionsBuilder.IsConfigured)
         {
-            // Sửa tên Database thành "mep_db" (viết liền, chữ thường, chuẩn Postgres)
-            optionsBuilder.UseNpgsql("Host=103.195.237.89;Port=5432;Database=M.E.P Database;Username=postgres;Password=Vuatrom154321@");
+            // Design-time fallback: Neon (giống appsettings.json) — sửa DB ở đây phải sửa cả appsettings.json
+            optionsBuilder.UseNpgsql("Host=ep-odd-field-bi3h5tuo.c-5.ap-southeast-1.aws.neon.tech;Database=neondb;Username=neondb_owner;Password=npg_NAgcR1px8hOY;SSL Mode=Require;Trust Server Certificate=true");
         }
     }
     protected override void OnModelCreating(ModelBuilder modelBuilder)
