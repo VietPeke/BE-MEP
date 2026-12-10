@@ -31,6 +31,7 @@ namespace MEP_Management_System.Services
         {
             var query = _context.StockTickets
                 .Include(st => st.User)
+                .Include(st => st.Supplier)
                 .Include(st => st.StockTicketItems)
                     .ThenInclude(item => item.BranchProduct)
                         .ThenInclude(bp => bp.Product)
@@ -68,7 +69,24 @@ namespace MEP_Management_System.Services
             var items = await query.ToListAsync();
 
             // Map to DTO
-            return items.Select(MapToInwardInventoryResponse).ToList();
+            var dtos = items.Select(MapToInwardInventoryResponse).ToList();
+
+            // CUSTOMER_RETURN: TicketCode = ReturnCode → tra cuoc ten khach hang (batch) cho cot 'Đối tượng'.
+            var returnCodes = dtos.Where(d => string.IsNullOrEmpty(d.PartyName)
+                && d.TicketType == "CUSTOMER_RETURN" && !string.IsNullOrEmpty(d.TicketCode))
+                .Select(d => d.TicketCode).Distinct().ToList();
+            if (returnCodes.Count > 0)
+            {
+                var custMap = await _context.ReturnOrders.AsNoTracking()
+                    .Where(r => returnCodes.Contains(r.ReturnCode!) && r.Order != null && r.Order.Customer != null)
+                    .Select(r => new { r.ReturnCode, Name = r.Order!.Customer!.CustomerName })
+                    .ToDictionaryAsync(x => x.ReturnCode!, x => x.Name);
+                foreach (var d in dtos)
+                    if (d.TicketType == "CUSTOMER_RETURN" && string.IsNullOrEmpty(d.PartyName))
+                        d.PartyName = custMap.TryGetValue(d.TicketCode, out var cn) ? cn : "Khách trả hàng";
+            }
+
+            return dtos;
         }
 
         private InwardInventoryResponseDto MapToInwardInventoryResponse(StockTicket st)
@@ -82,6 +100,10 @@ namespace MEP_Management_System.Services
                 BranchId = st.BranchId,
                 UserId = st.UserId,
                 SupplierId = st.SupplierId,
+                SupplierName = st.Supplier?.SupplierName,
+                // Đối tượng nhập: NCC (PURCHASE) > nhãn kiểm kê (BALANCE_ADJUST) > con lai tra sau (khach). 
+                PartyName = st.Supplier?.SupplierName
+                    ?? (st.TicketType == "BALANCE_ADJUST" ? "Kiểm kê kho" : null),
                 UserName = st.User?.FullName ?? st.User?.Username,
                 Reason = st.Notes,
                 Note = st.Notes,

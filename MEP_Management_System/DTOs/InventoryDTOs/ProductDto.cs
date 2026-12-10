@@ -334,6 +334,8 @@ namespace MEP_Management_System.DTOs.InventoryDTOs
         public Guid? SupplierId { get; set; }
         public string Reason { get; set; } = null!;
         public string? Note { get; set; }
+        /// <summary>Tên đối tượng xuất (đơn vị/bộ phận/khác) — lưu DB thay localStorage.</summary>
+        public string? PartyName { get; set; }
         /// <summary>FK tới phiếu nhập gốc (dùng khi xuất trả NCC).</summary>
         public Guid? InwardTicketId { get; set; }
         public List<OutwardInventoryItemDto> Items { get; set; } = new();
@@ -378,6 +380,8 @@ namespace MEP_Management_System.DTOs.InventoryDTOs
         public string? UserName { get; set; }
         public Guid? SupplierId { get; set; }
         public string? SupplierName { get; set; }
+        /// <summary>Đối tượng xuất (khách hàng / nội bộ / kiểm kê...) — BE tra cứu, FE khong can localStorage.</summary>
+        public string? PartyName { get; set; }
         /// <summary>FK tới phiếu nhập gốc (dùng khi xuất trả NCC).</summary>
         public Guid? InwardTicketId { get; set; }
         public string? Reason { get; set; }
@@ -556,6 +560,9 @@ namespace MEP_Management_System.DTOs.InventoryDTOs
         public List<InwardInventoryItemResponseDto> Items { get; set; } = new();
         public decimal CostPrice { get; set; }
         public Guid? SupplierId { get; set; }
+        /// <summary>Đối tượng nhập (NCC / khách trả / kiểm kê...). BE tra cứu de hien vao cot 'Đối tượng'.</summary>
+        public string? PartyName { get; set; }
+        public string? SupplierName { get; set; }
     }
 
     public class BulkToggleStatusRequest

@@ -1365,6 +1365,7 @@ public virtual DbSet<SupplierPayment> SupplierPayments { get; set; }
                 .HasMaxLength(50)
                 .HasColumnName("status");
             entity.Property(e => e.Notes).HasColumnName("notes");
+            entity.Property(e => e.PartyName).HasMaxLength(200).HasColumnName("party_name");
 
             // === Audit trail ===
             entity.Property(e => e.CompletedAt)

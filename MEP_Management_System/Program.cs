@@ -393,6 +393,24 @@ using (var scope = app.Services.CreateScope())
     }
 }
 
+// Thêm cột party_name cho stock_tickets — lưu tên đối tượng (khách/nội bộ) trực tiếp vào DB,
+// thay cho localStorage 'outward_party_*' (mất khi đổi máy). ADD COLUMN IF NOT EXISTS idempotent.
+using (var scope = app.Services.CreateScope())
+{
+    var context = scope.ServiceProvider.GetRequiredService<MEPDatabaseContext>();
+    try
+    {
+        await context.Database.ExecuteSqlRawAsync(
+            "ALTER TABLE stock_tickets ADD COLUMN IF NOT EXISTS party_name VARCHAR(200);"
+        );
+        Console.WriteLine("[Startup] stock_tickets.party_name -> OK");
+    }
+    catch (Exception ex)
+    {
+        Console.WriteLine($"[Startup] Add stock_tickets.party_name thất bại: {ex.Message}");
+    }
+}
+
 // Cho phép RefundRecord.customer_id NULL — đơn trả hàng cho khách lẻ (Order.CustomerId == null)
 // không có Customer thật. Trước đây gán Guid.Empty → vi phạm FK refund_records_customer_id_fkey → HTTP 500.
 // DROP NOT NULL là idempotent (an toàn khi chạy lại trên cột đã nullable).

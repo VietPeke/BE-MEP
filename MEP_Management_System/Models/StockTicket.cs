@@ -31,6 +31,9 @@ public partial class StockTicket
 
     public string? Reason { get; set; }
 
+    /// <summary>Tên đối tượng (khách hàng / đơn vị nội bộ / bộ phận nhận...) — lưu luôn vào DB để mọi máy thấy, thay cho localStorage.</summary>
+    public string? PartyName { get; set; }
+
     // === Audit trail ===
     public DateTime? CompletedAt { get; set; }
     public Guid? ConfirmedBy { get; set; }

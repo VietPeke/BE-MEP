@@ -177,6 +177,7 @@ public class OutwardInventoryService : IOutwardInventoryService
 
             var query = _context.StockTickets
                 .Include(st => st.User)
+                .Include(st => st.Supplier)
                 .Include(st => st.StockTicketItems)
                     .ThenInclude(item => item.BranchProduct)
                         .ThenInclude(bp => bp.Product)
@@ -234,13 +235,30 @@ public class OutwardInventoryService : IOutwardInventoryService
                 .Take(pageSize)
                 .ToListAsync();
 
+            var dtos = items.Select(st => MapToResponse(st, user)).ToList();
+
+            // SALE: TicketCode = InvoiceCode → tra cuoc khach hang (batch) de dien cot 'Đối tượng'.
+            var saleCodes = dtos.Where(d => string.IsNullOrEmpty(d.PartyName)
+                && d.TicketType == "SALE" && !string.IsNullOrEmpty(d.TicketCode))
+                .Select(d => d.TicketCode).Distinct().ToList();
+            if (saleCodes.Count > 0)
+            {
+                var custMap = await _context.Invoices.AsNoTracking()
+                    .Where(inv => saleCodes.Contains(inv.InvoiceCode!) && inv.Order != null && inv.Order.Customer != null)
+                    .Select(inv => new { inv.InvoiceCode, Name = inv.Order!.Customer!.CustomerName })
+                    .ToDictionaryAsync(x => x.InvoiceCode!, x => x.Name);
+                foreach (var d in dtos)
+                    if (d.TicketType == "SALE" && string.IsNullOrEmpty(d.PartyName) && custMap.TryGetValue(d.TicketCode, out var cn))
+                        d.PartyName = cn;
+            }
+
             return new ApiResponse<PaginatedResponse<OutwardInventoryResponseDto>>
             {
                 Success = true,
                 Message = "Lấy lịch sử xuất kho thành công.",
                 Data = new PaginatedResponse<OutwardInventoryResponseDto>
                 {
-                    Items = items.Select(st => MapToResponse(st, user)).ToList(),
+                    Items = dtos,
                     TotalCount = totalCount,
                     PageNumber = pageNumber,
                     PageSize = pageSize,
@@ -278,6 +296,7 @@ public class OutwardInventoryService : IOutwardInventoryService
 
             var stockTicketQuery = _context.StockTickets
                 .Include(st => st.User)
+                .Include(st => st.Supplier)
                 .Include(st => st.StockTicketItems)
                     .ThenInclude(item => item.BranchProduct)
                         .ThenInclude(bp => bp.Product)
@@ -625,6 +644,7 @@ public class OutwardInventoryService : IOutwardInventoryService
                     Status = "PENDING",
                     Reason = dto.Reason,
                     Notes = dto.Note,
+                    PartyName = dto.PartyName,
                     SupplierId = dto.SupplierId,
                     InwardTicketId = dto.InwardTicketId,
                     CreatedAt = currentTime
@@ -1356,6 +1376,17 @@ th {{ background: #f0f0f0; }}
             UserName = stockTicket.User?.FullName ?? stockTicket.User?.Username,
             SupplierId = stockTicket.SupplierId,
             SupplierName = stockTicket.Supplier?.SupplierName,
+            // Đối tượng xuất: NCC > tên lưu DB > tên suy từ Notes (INT- lưu 'INT: tên') > theo loại phiếu (khong bao giờ trống).
+            PartyName = stockTicket.Supplier?.SupplierName
+                ?? stockTicket.PartyName
+                ?? (stockTicket.Notes?.Contains(": ") == true ? stockTicket.Notes.Substring(stockTicket.Notes.IndexOf(": ") + 2) : null)
+                ?? (stockTicket.Notes?.Contains("kiểm kê", StringComparison.OrdinalIgnoreCase) == true ? "Cân bằng kiểm kho" : null)
+                ?? (stockTicket.TicketType switch
+                {
+                    "WRITE_OFF" => "Hủy / Hao hụt",
+                    "INVENTORY_CHECK" => "Kiểm kê kho",
+                    _ => null,
+                }),
             InwardTicketId = stockTicket.InwardTicketId,
             Reason = stockTicket.Reason,
             Note = stockTicket.Notes,

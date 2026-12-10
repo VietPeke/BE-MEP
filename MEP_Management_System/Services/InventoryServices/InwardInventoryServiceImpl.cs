@@ -183,6 +183,7 @@ public class InwardInventoryServiceImpl : IInwardInventoryService
 
         var stockTicketQuery = _context.StockTickets
             .Include(st => st.User)
+            .Include(st => st.Supplier)
             .Include(st => st.StockTicketItems).ThenInclude(item => item.BranchProduct).ThenInclude(bp => bp.Product)
             .Where(st => st.StockTicketId == id &&
                 (st.TicketType == "PURCHASE" || st.TicketType == "CUSTOMER_RETURN" || st.TicketType == "BALANCE_ADJUST"));
@@ -1035,6 +1036,9 @@ th {{ background: #f0f0f0; }}
             BranchId = stockTicket.BranchId,
             UserId = stockTicket.UserId,
             SupplierId = stockTicket.SupplierId,
+            SupplierName = stockTicket.Supplier?.SupplierName,
+            PartyName = stockTicket.Supplier?.SupplierName
+                ?? (stockTicket.TicketType == "BALANCE_ADJUST" ? "Kiểm kê kho" : null),
             UserName = stockTicket.User?.FullName ?? stockTicket.User?.Username,
             Reason = stockTicket.Reason,
             Note = stockTicket.Notes,
