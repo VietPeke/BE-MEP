@@ -660,7 +660,7 @@ public class OwnerDashboardService : IOwnerDashboardService
             .ToDictionary(g => new { g.Key.Year, g.Key.Month }, g => g.Sum(x => x.Amount));
 
         return Enumerable.Range(0, months)
-            .Select(offset => from.AddMonths(offset))
+            .Select(offset => new DateTime(to.Year, to.Month, 1).AddMonths(offset - (months - 1)))
             .Select(date =>
             {
                 var periodKey = new { date.Year, date.Month };
@@ -690,7 +690,7 @@ public class OwnerDashboardService : IOwnerDashboardService
             .ToDictionary(g => new { g.Key.Year, g.Key.Month }, g => g.Sum(x => x.RefundAmount));
 
         return Enumerable.Range(0, 12)
-            .Select(offset => from.AddMonths(offset))
+            .Select(offset => new DateTime(to.Year, to.Month, 1).AddMonths(offset - 11))
             .Select(date =>
             {
                 var periodKey = new { date.Year, date.Month };
@@ -725,7 +725,8 @@ public class OwnerDashboardService : IOwnerDashboardService
             );
 
         var days = (to.Date - from.Date).Days;
-        return Enumerable.Range(0, days)
+        // Range phai bao gom ca to.Date (hom nay) — truoc day thieu 1 ngay cuoi -> bieu do khong hien doanh thu hom nay.
+        return Enumerable.Range(0, days + 1)
             .Select(offset => from.Date.AddDays(offset))
             .Select(date =>
             {
@@ -749,7 +750,7 @@ public class OwnerDashboardService : IOwnerDashboardService
             .ToListAsync();
 
         return Enumerable.Range(0, 12)
-            .Select(offset => from.AddMonths(offset))
+            .Select(offset => new DateTime(to.Year, to.Month, 1).AddMonths(offset - 11))
             .Select(date =>
             {
                 var count = customers.FirstOrDefault(c => c.Year == date.Year && c.Month == date.Month)?.Count ?? 0;
