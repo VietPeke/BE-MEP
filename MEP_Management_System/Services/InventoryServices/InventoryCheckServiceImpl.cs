@@ -787,7 +787,10 @@ th {{ background: #f0f0f0; }}
             AssigneeUserId = stockTicket.AssigneeUserId,
             AssigneeUserName = stockTicket.AssigneeUser?.FullName ?? stockTicket.AssigneeUser?.Username,
             TotalProducts = stockTicket.StockTicketItems?.Count ?? 0,
-            TotalDiscrepancy = stockTicket.Status == "COMPLETED" ? stockTicket.StockTicketItems?.Sum(i => i.Discrepancy) : (decimal?)null,
+            // Tong chech lech co nghia sau khi dem xong (PENDING) hoac duyet (COMPLETED); DRAFT/CANCELLED = null -> FE hien '---'.
+            TotalDiscrepancy = stockTicket.Status == "COMPLETED" || stockTicket.Status == "PENDING"
+                ? stockTicket.StockTicketItems?.Sum(i => i.Discrepancy)
+                : (decimal?)null,
             Notes = stockTicket.Notes,
             CreatedAt = stockTicket.CreatedAt ?? DateTime.UtcNow,
             CancelledAt = stockTicket.CancelledAt,
