@@ -4,6 +4,7 @@ using System.Security.Claims;
 using System.Threading.Tasks;
 using MEP_Management_System.DTOs;
 using MEP_Management_System.DTOs.InventoryDTOs;
+using MEP_Management_System.Models;
 using Microsoft.AspNetCore.Mvc;
 
 namespace MEP_Management_System.Services.InventoryServices;
@@ -32,4 +33,8 @@ public interface IProductService
     Task<ApiResponse<List<TaxonomyItemDto>>> GetLocationsAsync(ClaimsPrincipal user, Guid? branchId);
     Task<ApiResponse<object>> CreateLocationAsync(ClaimsPrincipal user, CreateTaxonomyDto dto, Guid? branchId);
     Task<ApiResponse<object>> RenameLocationAsync(ClaimsPrincipal user, RenameTaxonomyDto dto, Guid? branchId);
+    Task<ApiResponse<List<ProductAttributeType>>> GetAttributeTypesAsync(ClaimsPrincipal user, Guid? branchId);
+    Task<ApiResponse<object>> CreateAttributeTypeAsync(ClaimsPrincipal user, CreateAttributeTypeDto dto, Guid? branchId);
+    Task<ApiResponse<object>> UpdateAttributeTypeAsync(ClaimsPrincipal user, Guid id, UpdateAttributeTypeDto dto);
+    Task<ApiResponse<object>> DeleteAttributeTypeAsync(Guid id);
 }

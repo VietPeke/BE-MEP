@@ -218,5 +218,45 @@ namespace MEP_Management_System.Controllers.InventoryController
             var result = await _productService.RenameLocationAsync(User, dto, GetCurrentBranchId());
             return Ok(result);
         }
+
+        [HttpGet("attribute-types")]
+        public async Task<IActionResult> GetAttributeTypes()
+        {
+            var result = await _productService.GetAttributeTypesAsync(User, GetCurrentBranchId());
+            return Ok(result);
+        }
+
+        [HttpPost("attribute-types")]
+        public async Task<IActionResult> CreateAttributeType([FromBody] CreateAttributeTypeDto dto)
+        {
+            if (!User.IsInRole("Owner") && !User.HasClaim("permission", PermissionConstants.PRODUCT_CREATE)
+                && !User.HasClaim("permission", PermissionConstants.PRODUCT_CATEGORY_MANAGE))
+                return StatusCode(403, new ApiResponse<object> { Success = false, Message = "Ban khong co quyen them loai thuoc tinh." });
+
+            var result = await _productService.CreateAttributeTypeAsync(User, dto, GetCurrentBranchId());
+            return Ok(result);
+        }
+
+        [HttpPut("attribute-types/{id:guid}")]
+        public async Task<IActionResult> UpdateAttributeType(Guid id, [FromBody] UpdateAttributeTypeDto dto)
+        {
+            if (!User.IsInRole("Owner") && !User.HasClaim("permission", PermissionConstants.PRODUCT_UPDATE)
+                && !User.HasClaim("permission", PermissionConstants.PRODUCT_CATEGORY_MANAGE))
+                return StatusCode(403, new ApiResponse<object> { Success = false, Message = "Ban khong co quyen sua loai thuoc tinh." });
+
+            var result = await _productService.UpdateAttributeTypeAsync(User, id, dto);
+            return Ok(result);
+        }
+
+        [HttpDelete("attribute-types/{id:guid}")]
+        public async Task<IActionResult> DeleteAttributeType(Guid id)
+        {
+            if (!User.IsInRole("Owner") && !User.HasClaim("permission", PermissionConstants.PRODUCT_DELETE)
+                && !User.HasClaim("permission", PermissionConstants.PRODUCT_CATEGORY_MANAGE))
+                return StatusCode(403, new ApiResponse<object> { Success = false, Message = "Ban khong co quyen xoa loai thuoc tinh." });
+
+            var result = await _productService.DeleteAttributeTypeAsync(id);
+            return Ok(result);
+        }
     }
 }

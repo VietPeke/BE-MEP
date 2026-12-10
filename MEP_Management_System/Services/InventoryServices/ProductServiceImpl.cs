@@ -1255,6 +1255,76 @@ public class ProductServiceImpl : IProductService
         return new ApiResponse<object> { Success = true, Message = $"Doi ten vi tri thanh cong." };
     }
 
+    public async Task<ApiResponse<List<ProductAttributeType>>> GetAttributeTypesAsync(ClaimsPrincipal user, Guid? branchId)
+    {
+        // shortcut: attribute types la toan cuc (bang co unique index tren type_name), loc chi theo chi nhanh khi duoc gan.
+        var query = _context.ProductAttributeTypes.Where(t => t.IsActive == 1);
+        if (branchId != null)
+            query = query.Where(t => t.BranchId == null || t.BranchId == branchId);
+
+        var types = await query.OrderBy(t => t.TypeName).ToListAsync();
+        return new ApiResponse<List<ProductAttributeType>> { Success = true, Message = "Lay danh sach loai thuoc tinh thanh cong", Data = types };
+    }
+
+    public async Task<ApiResponse<object>> CreateAttributeTypeAsync(ClaimsPrincipal user, CreateAttributeTypeDto dto, Guid? branchId)
+    {
+        if (string.IsNullOrWhiteSpace(dto.TypeName))
+            throw new BusinessException("Ten loai thuoc tinh la bat buoc.");
+
+        var trimmedName = dto.TypeName.Trim();
+        var exists = await _context.ProductAttributeTypes.AnyAsync(t => t.TypeName.ToLower() == trimmedName.ToLower());
+        if (exists)
+            throw new BusinessException($"Loai thuoc tinh '{trimmedName}' da ton tai.");
+
+        var entity = new ProductAttributeType
+        {
+            TypeName = trimmedName,
+            TypeCode = string.IsNullOrWhiteSpace(dto.TypeCode) ? null : dto.TypeCode.Trim(),
+            BranchId = branchId,
+            CreatedAt = UtcNow(),
+            CreatedBy = GetCurrentUserId(user)
+        };
+        _context.ProductAttributeTypes.Add(entity);
+        await _context.SaveChangesAsync();
+
+        return new ApiResponse<object> { Success = true, Message = $"Loai thuoc tinh '{trimmedName}' da duoc tao.", Data = entity };
+    }
+
+    public async Task<ApiResponse<object>> UpdateAttributeTypeAsync(ClaimsPrincipal user, Guid id, UpdateAttributeTypeDto dto)
+    {
+        var entity = await _context.ProductAttributeTypes.FirstOrDefaultAsync(t => t.TypeId == id);
+        if (entity == null)
+            throw new BusinessException("Khong tim thay loai thuoc tinh.");
+
+        var newName = (dto.TypeName ?? string.Empty).Trim();
+        if (string.IsNullOrWhiteSpace(newName))
+            throw new BusinessException("Ten loai thuoc tinh la bat buoc.");
+
+        var duplicate = await _context.ProductAttributeTypes.AnyAsync(t => t.TypeId != id && t.TypeName.ToLower() == newName.ToLower());
+        if (duplicate)
+            throw new BusinessException($"Loai thuoc tinh '{newName}' da ton tai.");
+
+        entity.TypeName = newName;
+        if (dto.TypeCode != null)
+            entity.TypeCode = string.IsNullOrWhiteSpace(dto.TypeCode) ? null : dto.TypeCode.Trim();
+        entity.UpdatedAt = UtcNow();
+        entity.UpdatedBy = GetCurrentUserId(user);
+
+        await _context.SaveChangesAsync();
+        return new ApiResponse<object> { Success = true, Message = $"Doi ten loai thuoc tinh thanh cong." };
+    }
+
+    public async Task<ApiResponse<object>> DeleteAttributeTypeAsync(Guid id)
+    {
+        var entity = await _context.ProductAttributeTypes.FirstOrDefaultAsync(t => t.TypeId == id);
+        if (entity == null)
+            throw new BusinessException("Khong tim thay loai thuoc tinh.");
+
+        _context.ProductAttributeTypes.Remove(entity);
+        await _context.SaveChangesAsync();
+        return new ApiResponse<object> { Success = true, Message = $"Loai thuoc tinh '{entity.TypeName}' da duoc xoa." };
+    }
+
     // ===== Private helper methods =====
 
     private static IQueryable<BranchProduct> ApplySorting(IQueryable<BranchProduct> query, string? sortBy, string? order)
