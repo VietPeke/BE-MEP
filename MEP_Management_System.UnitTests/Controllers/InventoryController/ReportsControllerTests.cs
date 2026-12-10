@@ -152,6 +152,69 @@ namespace MEP_Management_System.UnitTests.Controllers.InventoryController
                 Assert.Empty(response.Data.Items);
             }
         }
+
+        [Fact]
+        public async Task GetStockMovementReport_LedgerSplitsCheckAndDefectiveIntoCorrectColumns()
+        {
+            using var context = new MEPDatabaseContext(_dbContextOptions);
+            var userId = Guid.NewGuid();
+            var branchId = Guid.NewGuid();
+            var productId = Guid.NewGuid();
+            var bpId = Guid.NewGuid();
+
+            context.Branches.Add(new Branch { BranchId = branchId, BranchName = "Test Branch" });
+            context.Products.Add(new Product { ProductId = productId, ProductCode = "TEST", ProductName = "Test" });
+            // Tồn hiện tại = 10 (trước kỳ) - 4 (bán) - 2 (kiểm kê thiếu) + 3 (cân bằng) + 1 (trả bảo hành) = 8
+            context.BranchProducts.Add(new BranchProduct
+            {
+                BranchProductId = bpId,
+                BranchId = branchId,
+                ProductId = productId,
+                ActualStock = 8,
+                CostPrice = 100,
+                IsActive = 1
+            });
+
+            var beforePeriod = DateTime.UtcNow.Date.AddDays(-20);
+            var inPeriod = DateTime.UtcNow.Date.AddDays(-5);
+            void AddLedger(string docType, DateTime time, decimal qty) => context.InventoryLedgers.Add(new InventoryLedger
+            {
+                LedgerId = Guid.NewGuid(),
+                BranchId = branchId,
+                BranchProductId = bpId,
+                DocType = docType,
+                DocId = Guid.NewGuid(),
+                DocCode = docType,
+                TransactionTime = time,
+                QtyChange = qty,
+                UnitCostPrice = 100,
+                TotalCostValue = qty * 100,
+                StockAfter = 0,
+                AvgCostAfter = 100,
+                CreatedAt = time
+            });
+            AddLedger("PURCHASE", beforePeriod, 10);
+            AddLedger("SALE", inPeriod, -4);
+            AddLedger("INVENTORY_CHECK", inPeriod, -2);
+            AddLedger("BALANCE_ADJUST", inPeriod, 3);
+            AddLedger("CUSTOMER_RETURN_DEFECTIVE", inPeriod, 1);
+            await context.SaveChangesAsync();
+
+            var controller = CreateController(context, userId, branchId);
+            var request = new StockMovementReportRequestDto { FromDate = DateTime.UtcNow.Date.AddDays(-10), ToDate = DateTime.UtcNow.Date };
+
+            var result = await controller.GetStockMovementReport(request);
+
+            var okResult = Assert.IsType<OkObjectResult>(result);
+            var response = Assert.IsType<ApiResponse<StockMovementReportDto>>(okResult.Value);
+            var item = Assert.Single(response.Data.Items);
+            Assert.Equal(10, item.OpeningStock);
+            Assert.Equal(1, item.InwardQuantity);
+            Assert.Equal(4, item.OutwardQuantity);
+            Assert.Equal(1, item.AdjustmentQuantity); // -2 kiểm kê + 3 cân bằng thủ công
+            Assert.Equal(100, item.AdjustmentValue);
+            Assert.Equal(8, item.ClosingStock);
+        }
     }
 }
 

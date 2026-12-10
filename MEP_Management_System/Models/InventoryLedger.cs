@@ -12,7 +12,7 @@ public partial class InventoryLedger
     public Guid BranchId { get; set; }
     public Guid BranchProductId { get; set; }
 
-    /// <summary>PURCHASE / SALE / RETURN_SUPPLIER / CUSTOMER_RETURN / BALANCE_ADJUST / WRITE_OFF / TRANSFER</summary>
+    /// <summary>PURCHASE / SALE / RETURN_SUPPLIER / CUSTOMER_RETURN / CUSTOMER_RETURN_DEFECTIVE / BALANCE_ADJUST / INVENTORY_CHECK / WRITE_OFF / TRANSFER / EXCHANGE_OUT</summary>
     public string DocType { get; set; } = null!;
 
     public Guid DocId { get; set; }

@@ -256,10 +256,10 @@ public class ReportService : IReportService
             openingStock = openingData.ToDictionary(x => x.BranchProductId, x => x.Qty);
             var openingValues = openingData.ToDictionary(x => x.BranchProductId, x => x.Value);
 
-            // Nhập trong kỳ: PURCHASE + CUSTOMER_RETURN
+            // Nhập trong kỳ: PURCHASE + CUSTOMER_RETURN (+ CUSTOMER_RETURN_DEFECTIVE: hàng trả về chờ bảo hành vẫn nhập kho)
             var inData = await _context.InventoryLedgers
                 .Where(l => l.BranchId == branchId.Value && l.TransactionTime >= fromDate && l.TransactionTime <= toDate
-                    && (l.DocType == "PURCHASE" || l.DocType == "CUSTOMER_RETURN"))
+                    && (l.DocType == "PURCHASE" || l.DocType == "CUSTOMER_RETURN" || l.DocType == "CUSTOMER_RETURN_DEFECTIVE"))
                 .GroupBy(l => l.BranchProductId)
                 .Select(g => new { BranchProductId = g.Key, Qty = g.Sum(l => l.QtyChange), Value = g.Sum(l => l.TotalCostValue) })
                 .ToListAsync();
@@ -276,9 +276,10 @@ public class ReportService : IReportService
             outwardQty = outData.ToDictionary(x => x.BranchProductId, x => x.Qty);
             outwardValue = outData.ToDictionary(x => x.BranchProductId, x => x.Value);
 
-            // Điều chỉnh: BALANCE_ADJUST
+            // Điều chỉnh: BALANCE_ADJUST (cân bằng thủ công) + INVENTORY_CHECK (chênh lệch kiểm kê, qty có dấu)
             var adjData = await _context.InventoryLedgers
-                .Where(l => l.BranchId == branchId.Value && l.TransactionTime >= fromDate && l.TransactionTime <= toDate && l.DocType == "BALANCE_ADJUST")
+                .Where(l => l.BranchId == branchId.Value && l.TransactionTime >= fromDate && l.TransactionTime <= toDate
+                    && (l.DocType == "BALANCE_ADJUST" || l.DocType == "INVENTORY_CHECK"))
                 .GroupBy(l => l.BranchProductId)
                 .Select(g => new { BranchProductId = g.Key, Qty = g.Sum(l => l.QtyChange), Value = g.Sum(l => l.TotalCostValue) })
                 .ToListAsync();
