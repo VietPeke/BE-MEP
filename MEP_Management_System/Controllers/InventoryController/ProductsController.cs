@@ -81,7 +81,8 @@ namespace MEP_Management_System.Controllers.InventoryController
         public async Task<IActionResult> CreateProduct([FromBody] ProductUpsertDto dto)
         {
             var result = await _productService.CreateProductAsync(User, dto, GetCurrentBranchId());
-            return CreatedAtAction(nameof(GetProductById), new { id = dto.ProductId }, result);
+            // dto.ProductId null khi tao moi -> dung ID that tu service, neu khong CreatedAtAction throw "No route matches" (500)
+            return CreatedAtAction(nameof(GetProductById), new { id = result.Data?.ProductId ?? dto.ProductId }, result);
         }
 
         [HttpPost("bulk-import")]
