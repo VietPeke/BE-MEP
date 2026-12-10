@@ -401,9 +401,9 @@ using (var scope = app.Services.CreateScope())
     try
     {
         await context.Database.ExecuteSqlRawAsync(
-            "ALTER TABLE stock_tickets ADD COLUMN IF NOT EXISTS party_name VARCHAR(200);"
+            "ALTER TABLE stock_tickets ADD COLUMN IF NOT EXISTS party_name VARCHAR(200); ALTER TABLE stock_tickets ADD COLUMN IF NOT EXISTS assignee_user_id uuid;"
         );
-        Console.WriteLine("[Startup] stock_tickets.party_name -> OK");
+        Console.WriteLine("[Startup] stock_tickets.party_name + assignee_user_id -> OK");
     }
     catch (Exception ex)
     {

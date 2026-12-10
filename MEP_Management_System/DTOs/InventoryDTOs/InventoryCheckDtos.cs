@@ -15,6 +15,8 @@ public class InventoryCheckCreateDto
     public List<CreateInventoryCheckItemDto> Items { get; set; } = new();
     public string? Note { get; set; }
     public string? Reason { get; set; }
+    /// <summary>NV được giao đếm (guid). BE luu vao stock_tickets.assignee_user_id.</summary>
+    public Guid? AssigneeUserId { get; set; }
 }
 
 public class CreateInventoryCheckItemDto
@@ -29,6 +31,8 @@ public class InventoryCheckUpdateDto
 {
     public string? Note { get; set; }
     public string? Reason { get; set; }
+    /// <summary>Doi/bo nguoi phu trach dem (guid; null = khong doi).</summary>
+    public Guid? AssigneeUserId { get; set; }
 }
 
 /// <summary>
@@ -173,6 +177,12 @@ public class InventoryCheckResponseDto
     public string? AssigneeUserName { get; set; }
 
     public Guid? LinkedStockTicketId { get; set; }
+
+    /// <summary>Số sản phẩm trong phiếu — FE dùng cho cột 'Số lượng'.</summary>
+    public int TotalProducts { get; set; }
+
+    /// <summary>Tổng chênh lệch (chỉ có sau khi duyệt) — FE dùng hiển thị +/-.</summary>
+    public decimal? TotalDiscrepancy { get; set; }
 
     public string? Notes { get; set; }
 

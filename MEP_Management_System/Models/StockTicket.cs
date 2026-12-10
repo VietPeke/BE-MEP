@@ -34,6 +34,9 @@ public partial class StockTicket
     /// <summary>Tên đối tượng (khách hàng / đơn vị nội bộ / bộ phận nhận...) — lưu luôn vào DB để mọi máy thấy, thay cho localStorage.</summary>
     public string? PartyName { get; set; }
 
+    /// <summary>NV được giao đếm kiểm kê (chỉ dùng cho phiếu INVENTORY_CHECK).</summary>
+    public Guid? AssigneeUserId { get; set; }
+
     // === Audit trail ===
     public DateTime? CompletedAt { get; set; }
     public Guid? ConfirmedBy { get; set; }
@@ -43,6 +46,7 @@ public partial class StockTicket
 
     public virtual User? ConfirmedByUser { get; set; }
     public virtual User? CancelledByUser { get; set; }
+    public virtual User? AssigneeUser { get; set; }
 
     public DateTime? CreatedAt { get; set; }
 

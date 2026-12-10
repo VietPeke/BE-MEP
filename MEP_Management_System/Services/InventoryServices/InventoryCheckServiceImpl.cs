@@ -47,6 +47,8 @@ public class InventoryCheckServiceImpl : IInventoryCheckService
         var list = _context.StockTickets
             .AsNoTracking()
             .Include(st => st.User)
+            .Include(st => st.AssigneeUser)
+            .Include(st => st.StockTicketItems)
             .Where(st => st.TicketType == "INVENTORY_CHECK");
 
         if (!IsOwner(user))
@@ -101,6 +103,7 @@ public class InventoryCheckServiceImpl : IInventoryCheckService
         var stockTicketQuery = _context.StockTickets
             .AsNoTracking()
             .Include(st => st.User)
+            .Include(st => st.AssigneeUser)
             .Include(st => st.StockTicketItems).ThenInclude(item => item.BranchProduct).ThenInclude(bp => bp.Product)
             .Where(st => st.StockTicketId == id && st.TicketType == "INVENTORY_CHECK");
 
@@ -168,6 +171,7 @@ public class InventoryCheckServiceImpl : IInventoryCheckService
                 Status = "DRAFT",
                 Notes = dto.Note ?? dto.Reason,
                 Reason = dto.Reason,
+                AssigneeUserId = dto.AssigneeUserId,
                 CreatedAt = currentTime
             };
 
@@ -227,6 +231,7 @@ public class InventoryCheckServiceImpl : IInventoryCheckService
         var currentUserId = GetCurrentUserId(user);
         var stockTicketQuery = _context.StockTickets
             .Include(st => st.StockTicketItems)
+            .Include(st => st.AssigneeUser)
             .Where(st => st.StockTicketId == id && st.TicketType == "INVENTORY_CHECK");
 
         if (!IsOwner(user))
@@ -249,6 +254,7 @@ public class InventoryCheckServiceImpl : IInventoryCheckService
 
         if (dto.Note != null) stockTicket.Notes = dto.Note;
         if (dto.Reason != null) stockTicket.Reason = dto.Reason;
+        if (dto.AssigneeUserId != null) stockTicket.AssigneeUserId = dto.AssigneeUserId;
 
         await _context.SaveChangesAsync();
         return new ApiResponse<InventoryCheckResponseDto> { Success = true, Message = "Inventory check updated successfully", Data = MapToInventoryCheckResponse(stockTicket) };
@@ -778,6 +784,10 @@ th {{ background: #f0f0f0; }}
             BranchId = stockTicket.BranchId,
             CreatedByUserId = stockTicket.UserId,
             CreatedByUserName = stockTicket.User?.FullName ?? stockTicket.User?.Username,
+            AssigneeUserId = stockTicket.AssigneeUserId,
+            AssigneeUserName = stockTicket.AssigneeUser?.FullName ?? stockTicket.AssigneeUser?.Username,
+            TotalProducts = stockTicket.StockTicketItems?.Count ?? 0,
+            TotalDiscrepancy = stockTicket.Status == "COMPLETED" ? stockTicket.StockTicketItems?.Sum(i => i.Discrepancy) : (decimal?)null,
             Notes = stockTicket.Notes,
             CreatedAt = stockTicket.CreatedAt ?? DateTime.UtcNow,
             CancelledAt = stockTicket.CancelledAt,

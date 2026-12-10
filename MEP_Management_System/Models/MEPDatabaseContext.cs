@@ -1366,6 +1366,7 @@ public virtual DbSet<SupplierPayment> SupplierPayments { get; set; }
                 .HasColumnName("status");
             entity.Property(e => e.Notes).HasColumnName("notes");
             entity.Property(e => e.PartyName).HasMaxLength(200).HasColumnName("party_name");
+            entity.Property(e => e.AssigneeUserId).HasColumnName("assignee_user_id");
 
             // === Audit trail ===
             entity.Property(e => e.CompletedAt)
@@ -1404,6 +1405,11 @@ public virtual DbSet<SupplierPayment> SupplierPayments { get; set; }
                 .HasForeignKey(d => d.CancelledBy)
                 .OnDelete(DeleteBehavior.SetNull)
                 .HasConstraintName("stock_tickets_cancelled_by_fkey");
+
+            entity.HasOne(d => d.AssigneeUser).WithMany()
+                .HasForeignKey(d => d.AssigneeUserId)
+                .OnDelete(DeleteBehavior.SetNull)
+                .HasConstraintName("stock_tickets_assignee_user_id_fkey");
 
             // Self-referencing: phiếu xuất → phiếu nhập gốc
             entity.HasOne(d => d.InwardTicket).WithMany(p => p.OutwardTickets)
