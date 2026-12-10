@@ -749,7 +749,17 @@ public class ProductServiceImpl : IProductService
         var currentTime = UtcNow();
         Guid? currentUserId = GetCurrentUserId(user);
 
-        var existingCodes = await _context.Products.Select(p => p.ProductCode.ToLower()).ToListAsync();
+        // Ma SP chi can khong trung TRONG CHI NHANH hien tai (mo hinh 1 Product/dong/chi nhanh,
+        // cung ma van ton tai o chi nhanh khac). San pham da xoa (Status=-1, ma doi thanh d_*)
+        // cung duoc giai phong ma de tai su dung.
+        var existingCodes = await _context.BranchProducts
+            .Where(bp => bp.BranchId == branchId && bp.IsActive != -1 && bp.Product.Status != -1)
+            .Select(bp => bp.Product.ProductCode.ToLower())
+            .Concat(_context.Products
+                .Where(p => p.BranchId == branchId && p.Status != -1)
+                .Select(p => p.ProductCode.ToLower()))
+            .Distinct()
+            .ToListAsync();
         var existingCodeSet = new HashSet<string>(existingCodes, StringComparer.OrdinalIgnoreCase);
         var importedCodesInBatch = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
