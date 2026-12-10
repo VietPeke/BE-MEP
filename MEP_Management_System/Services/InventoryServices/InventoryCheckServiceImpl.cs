@@ -335,6 +335,11 @@ public class InventoryCheckServiceImpl : IInventoryCheckService
             if (missingActuals.Any())
                 throw new BusinessException("Cannot approve: some items still lack actual quantities", $"Con {missingActuals.Count} san pham chua nhap so luong thuc te.");
 
+            // Khôi phục (bi mat o commit 68b2643): duyet kiem ke sinh phieu doi ung
+            // ADJ-* (BALANCE_ADJUST -> hien o Nhap kho) cho tang va DAM-* (WRITE_OFF -> hien o Xuat kho) cho giam.
+            var positiveItems = new List<StockTicketItem>();
+            var negativeItems = new List<StockTicketItem>();
+
             foreach (var item in stockTicket.StockTicketItems)
             {
                 var qtyChange = item.ActualQuantity - item.SystemQuantity;
@@ -364,6 +369,89 @@ public class InventoryCheckServiceImpl : IInventoryCheckService
                     CreatedAt = DateTime.UtcNow
                 };
                 _context.InventoryLedgers.Add(ledger);
+
+                if (qtyChange > 0)
+                {
+                    positiveItems.Add(new StockTicketItem
+                    {
+                        TicketItemId = Guid.NewGuid(),
+                        BranchProductId = item.BranchProductId,
+                        SystemQuantity = item.SystemQuantity,
+                        ActualQuantity = item.ActualQuantity,
+                        Discrepancy = qtyChange,
+                        UnitPrice = item.UnitPrice,
+                        UnitName = item.UnitName,
+                        WarrantyPeriod = item.WarrantyPeriod,
+                        WarrantyUnit = item.WarrantyUnit
+                    });
+                }
+                else if (qtyChange < 0)
+                {
+                    negativeItems.Add(new StockTicketItem
+                    {
+                        TicketItemId = Guid.NewGuid(),
+                        BranchProductId = item.BranchProductId,
+                        SystemQuantity = item.SystemQuantity,
+                        ActualQuantity = item.ActualQuantity,
+                        Discrepancy = Math.Abs(qtyChange),
+                        UnitPrice = item.UnitPrice,
+                        UnitName = item.UnitName,
+                        WarrantyPeriod = item.WarrantyPeriod,
+                        WarrantyUnit = item.WarrantyUnit
+                    });
+                }
+            }
+
+            var currentTime = UtcNow();
+
+            if (positiveItems.Any())
+            {
+                var inwardTicket = new StockTicket
+                {
+                    StockTicketId = Guid.NewGuid(),
+                    TicketCode = $"ADJ-{currentTime:yyyyMMddHHmmss}",
+                    BranchId = stockTicket.BranchId,
+                    UserId = currentUserId.Value,
+                    TicketType = "BALANCE_ADJUST",
+                    Status = "COMPLETED",
+                    Reason = "Cân bằng kho (tăng) từ phiếu kiểm kê",
+                    Notes = $"Tự động tạo từ phiếu kiểm kê {stockTicket.TicketCode}",
+                    CreatedAt = currentTime,
+                    CompletedAt = currentTime,
+                    ConfirmedBy = currentUserId,
+                    TotalAmount = positiveItems.Sum(x => x.Discrepancy * (x.UnitPrice ?? 0))
+                };
+                _context.StockTickets.Add(inwardTicket);
+                foreach (var pi in positiveItems)
+                {
+                    pi.StockTicketId = inwardTicket.StockTicketId;
+                    _context.StockTicketItems.Add(pi);
+                }
+            }
+
+            if (negativeItems.Any())
+            {
+                var outwardTicket = new StockTicket
+                {
+                    StockTicketId = Guid.NewGuid(),
+                    TicketCode = $"DAM-{currentTime:yyyyMMddHHmmss}",
+                    BranchId = stockTicket.BranchId,
+                    UserId = currentUserId.Value,
+                    TicketType = "WRITE_OFF",
+                    Status = "COMPLETED",
+                    Reason = "Cân bằng kho (giảm) từ phiếu kiểm kê",
+                    Notes = $"Tự động tạo từ phiếu kiểm kê {stockTicket.TicketCode}",
+                    CreatedAt = currentTime.AddSeconds(1), // tránh trùng timestamp
+                    CompletedAt = currentTime.AddSeconds(1),
+                    ConfirmedBy = currentUserId,
+                    TotalAmount = negativeItems.Sum(x => x.Discrepancy * (x.UnitPrice ?? 0))
+                };
+                _context.StockTickets.Add(outwardTicket);
+                foreach (var ni in negativeItems)
+                {
+                    ni.StockTicketId = outwardTicket.StockTicketId;
+                    _context.StockTicketItems.Add(ni);
+                }
             }
 
             stockTicket.Status = "COMPLETED";
