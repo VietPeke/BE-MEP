@@ -189,6 +189,14 @@ public class SupplierDebtService : ISupplierDebtService
     /// </summary>
     public async Task<SupplierDebtDetailResponse?> GetSupplierDebtDetailAsync(Guid supplierId, ClaimsPrincipal currentUser)
     {
+        // Chi tiết phải cùng quyền + cùng chi nhánh như danh sách (tránh IDOR qua supplierId)
+        var isOwner = currentUser?.IsInRole("Owner") ?? false;
+        var hasPermission = currentUser?.HasClaim("permission", PermissionConstants.SUPPLIER_PAYMENT_VIEW) == true
+            || currentUser?.HasClaim("permission", PermissionConstants.SUPPLIER_PAYMENT_CREATE) == true
+            || currentUser?.HasClaim("permission", PermissionConstants.SUPPLIER_PAYMENT_DELETE) == true;
+        if (!isOwner && !hasPermission)
+            throw new UnauthorizedAccessException("Bạn không có quyền xem công nợ.");
+
         var supplier = await _context.Suppliers
             .Include(s => s.PurchaseOrders)
                 .ThenInclude(po => po.PurchaseOrderItems)
@@ -200,6 +208,12 @@ public class SupplierDebtService : ISupplierDebtService
             .FirstOrDefaultAsync(s => s.SupplierId == supplierId && s.Status == 1);
 
         if (supplier == null) return null;
+
+        if (!isOwner)
+        {
+            var branchId = _currentBranch.GetBranchId();
+            if (branchId == null || supplier.BranchId != branchId.Value) return null;
+        }
 
         // Batch-lookup CostPrice cho các PO items có UnitPrice = 0
         var poProductIds = supplier.PurchaseOrders

@@ -66,7 +66,7 @@ namespace MEP_Management_System.Controllers.InventoryController.Supplier
         public async Task<IActionResult> Create([FromBody] DTOs.InventoryDTOs.CreateSupplierPaymentDto dto)
         {
             var currentUserId = GetCurrentUserId();
-            await _supplierPaymentService.CreatePaymentAsync(dto, currentUserId);
+            await _supplierPaymentService.CreatePaymentAsync(dto, currentUserId, User);
 
             return Ok(new ApiResponse<object> { Success = true, Message = "Ghi nhận thanh toán công nợ thành công." });
         }
@@ -75,7 +75,7 @@ namespace MEP_Management_System.Controllers.InventoryController.Supplier
         [HasPermission(PermissionConstants.SUPPLIER_PAYMENT_UPDATE)]
         public async Task<IActionResult> Update(Guid id, [FromBody] DTOs.InventoryDTOs.UpdateSupplierPaymentDto dto)
         {
-            await _supplierPaymentService.UpdatePaymentAsync(id, dto);
+            await _supplierPaymentService.UpdatePaymentAsync(id, dto, User);
 
             return Ok(new ApiResponse<object> { Success = true, Message = "Cập nhật phiếu chi thành công." });
         }
@@ -84,7 +84,7 @@ namespace MEP_Management_System.Controllers.InventoryController.Supplier
         [HasPermission(PermissionConstants.SUPPLIER_PAYMENT_DELETE)]
         public async Task<IActionResult> Delete(Guid id)
         {
-            await _supplierPaymentService.DeletePaymentAsync(id);
+            await _supplierPaymentService.DeletePaymentAsync(id, User);
 
             return Ok(new ApiResponse<object> { Success = true, Message = "Đã hủy phiếu chi thành công (Khôi phục lại dư nợ nhà cung cấp)." });
         }

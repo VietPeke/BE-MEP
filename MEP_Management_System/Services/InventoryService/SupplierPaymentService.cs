@@ -1,6 +1,8 @@
+using System.Security.Claims;
 using MEP_Management_System.DTOs.InventoryDTOs;
 using MEP_Management_System.Exceptions;
 using MEP_Management_System.Models;
+using MEP_Management_System.Services;
 using Microsoft.EntityFrameworkCore;
 
 namespace MEP_Management_System.Services.InventoryService;
@@ -8,10 +10,28 @@ namespace MEP_Management_System.Services.InventoryService;
 public class SupplierPaymentService : ISupplierPaymentService
 {
     private readonly MEPDatabaseContext _context;
+    private readonly ICurrentBranchAccessor _currentBranch;
+    private readonly ISupplierDebtService _debtService;
 
-    public SupplierPaymentService(MEPDatabaseContext context)
+    public SupplierPaymentService(MEPDatabaseContext context, ICurrentBranchAccessor currentBranch, ISupplierDebtService debtService)
     {
         _context = context;
+        _currentBranch = currentBranch;
+        _debtService = debtService;
+    }
+
+    private static bool IsOwner(ClaimsPrincipal user) => user?.IsInRole("Owner") ?? false;
+
+    // shortcut: chi nhanh cua phieu chi suy qua NCC; phieu khong con gan NCC (hi tai khong co loi nao tao ra) thi bo qua check.
+    private async Task EnsureSameBranchAsync(Guid supplierId, ClaimsPrincipal user)
+    {
+        if (IsOwner(user)) return;
+        var branchId = _currentBranch.GetBranchId();
+        var supplier = await _context.Suppliers.AsNoTracking().FirstOrDefaultAsync(s => s.SupplierId == supplierId);
+        if (supplier == null)
+            throw new BusinessException("Khong tim thay nha cung cap.");
+        if (branchId == null || supplier.BranchId != branchId.Value)
+            throw new BusinessException("Ban khong co quyen thanh toan cho NCC cua chi nhanh khac.");
     }
 
     public async Task<(List<SupplierPaymentResponseDto> Items, int TotalCount)> GetPaymentsAsync(
@@ -56,8 +76,15 @@ public class SupplierPaymentService : ISupplierPaymentService
         return (items, totalCount);
     }
 
-    public async Task<Guid> CreatePaymentAsync(CreateSupplierPaymentDto dto, Guid currentUserId)
+    public async Task<Guid> CreatePaymentAsync(CreateSupplierPaymentDto dto, Guid currentUserId, ClaimsPrincipal user)
     {
+        await EnsureSameBranchAsync(dto.SupplierId, user);
+
+        // BE kiem tra du no (FE chan duoc thi qua API goi truc tiep duoc).
+        var debt = await _debtService.CalculateCurrentDebtAsync(dto.SupplierId);
+        if (dto.Amount > debt.CurrentDebt)
+            throw new BusinessException($"So tien vuot du no hien tai ({debt.CurrentDebt:N0} VNĐ) cua NCC nay.");
+
         var payment = new SupplierPayment
         {
             PaymentId = Guid.NewGuid(),
@@ -80,11 +107,12 @@ public class SupplierPaymentService : ISupplierPaymentService
         return payment.PaymentId;
     }
 
-    public async Task<bool> UpdatePaymentAsync(Guid id, UpdateSupplierPaymentDto dto)
+    public async Task<bool> UpdatePaymentAsync(Guid id, UpdateSupplierPaymentDto dto, ClaimsPrincipal user)
     {
         var payment = await _context.SupplierPayments.FindAsync(id);
         if (payment == null)
             throw new KeyNotFoundException($"No payment with ID: {id}");
+        await EnsureSameBranchAsync(payment.SupplierId, user);
 
         if (dto.Amount.HasValue && dto.Amount.Value > 0) payment.Amount = dto.Amount.Value;
         if (!string.IsNullOrWhiteSpace(dto.PaymentMethod)) payment.PaymentMethod = dto.PaymentMethod;
@@ -95,11 +123,12 @@ public class SupplierPaymentService : ISupplierPaymentService
         return true;
     }
 
-    public async Task<bool> DeletePaymentAsync(Guid id)
+    public async Task<bool> DeletePaymentAsync(Guid id, ClaimsPrincipal user)
     {
         var payment = await _context.SupplierPayments.FindAsync(id);
         if (payment == null)
             throw new KeyNotFoundException($"No payment with ID: {id}");
+        await EnsureSameBranchAsync(payment.SupplierId, user);
 
         payment.IsDeleted = 1;
         await _context.SaveChangesAsync();
