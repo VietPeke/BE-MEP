@@ -108,6 +108,13 @@ namespace MEP_Management_System.Controllers.InventoryController
             return Ok(result);
         }
 
+        [HttpGet("assignees")]
+        public async Task<IActionResult> GetAssignees()
+        {
+            var result = await _inventoryCheckService.GetAssigneesAsync(User, GetCurrentBranchId());
+            return Ok(result);
+        }
+
         [HttpGet("notifications")]
         public async Task<IActionResult> GetNotifications()
         {

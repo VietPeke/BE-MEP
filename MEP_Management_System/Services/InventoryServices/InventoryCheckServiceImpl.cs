@@ -164,7 +164,8 @@ public class InventoryCheckServiceImpl : IInventoryCheckService
                 BranchId = resolvedBranchId.Value,
                 UserId = currentUserId.Value,
                 TicketType = "INVENTORY_CHECK",
-                Status = "PENDING",
+                // FE chi cho nhap so luong khi trang thai DRAFT; fill-actual se chuyen sang PENDING (cho duyet).
+                Status = "DRAFT",
                 Notes = dto.Note ?? dto.Reason,
                 Reason = dto.Reason,
                 CreatedAt = currentTime
@@ -288,9 +289,14 @@ public class InventoryCheckServiceImpl : IInventoryCheckService
             {
                 ticketItem.ActualQuantity = qtyItem.ActualQuantity;
                 ticketItem.Discrepancy = qtyItem.ActualQuantity - ticketItem.SystemQuantity;
-                // Notes is not a property of StockTicketItem - store in DiscrepancyNote via a separate mechanism if needed
+                if (!string.IsNullOrWhiteSpace(qtyItem.DiscrepancyReason))
+                    ticketItem.Notes = qtyItem.DiscrepancyReason;
             }
         }
+
+        // Sau khi dien so luong, phieu chuyen Draft -> PENDING (cho duyet) theo contract FE.
+        if (stockTicket.Status == "DRAFT")
+            stockTicket.Status = "PENDING";
 
         await _context.SaveChangesAsync();
         return new ApiResponse<InventoryCheckResponseDto> { Success = true, Message = "Actual quantities filled successfully", Data = MapToInventoryCheckResponse(stockTicket) };
@@ -411,9 +417,15 @@ public class InventoryCheckServiceImpl : IInventoryCheckService
             if (stockTicket.Status == "CANCELLED")
                 throw new BusinessException("Cannot reject/recount cancelled ticket", "Phieu da bi huy.");
 
-            stockTicket.Status = dto.IsRecount ? "PENDING" : "REJECTED";
-            stockTicket.CompletedAt = DateTime.UtcNow;
-            stockTicket.ConfirmedBy = currentUserId;
+            // Dem lai: ve DRAFT de FE hien o nhap so luong; tu choi: REJECTED.
+            stockTicket.Status = dto.IsRecount ? "DRAFT" : "REJECTED";
+            if (dto.IsRecount)
+            {
+                // Reset gia tri dem de nguoi phu trach nhap lai tu dau.
+                var items = await _context.StockTicketItems
+                    .Where(ti => ti.StockTicketId == stockTicket.StockTicketId).ToListAsync();
+                foreach (var it in items) { it.ActualQuantity = 0m; it.Discrepancy = 0m; }
+            }
             stockTicket.Notes = dto.Note ?? stockTicket.Notes;
 
             await _context.SaveChangesAsync();
@@ -508,7 +520,8 @@ public class InventoryCheckServiceImpl : IInventoryCheckService
         foreach (var reasonItem in dto.DiscrepancyReasons)
         {
             var ticketItem = stockTicket.StockTicketItems.FirstOrDefault(ti => ti.TicketItemId == reasonItem.TicketItemId);
-            // Notes field not available on StockTicketItem - reason is stored in the dto
+            if (ticketItem != null)
+                ticketItem.Notes = string.IsNullOrWhiteSpace(reasonItem.Reason) ? null : reasonItem.Reason.Trim();
         }
 
         await _context.SaveChangesAsync();
@@ -601,6 +614,34 @@ th {{ background: #f0f0f0; }}
         };
     }
 
+    public async Task<ApiResponse<object>> GetAssigneesAsync(ClaimsPrincipal user, Guid? branchId)
+    {
+        // FE loc danh sach nhan vien duoc cap quyen dem kiem ke (STOCK_CHECK_COUNT) trong chi nhanh hien tai.
+        var query = _context.Users
+            .AsNoTracking()
+            .Include(u => u.Roles).ThenInclude(r => r.Permissions)
+            .Include(u => u.UserPermissions).ThenInclude(up => up.Permission)
+            .Where(u => u.IsActive == 1 && u.Status != "DELETED" && u.DeletedAt == null);
+
+        if (branchId.HasValue)
+            query = query.Where(u => u.DefaultBranchId == branchId.Value
+                || _context.StaffAssignments.Any(sa => sa.UserId == u.UserId && sa.BranchId == branchId.Value));
+
+        var users = await query.ToListAsync();
+        var assignees = users.Where(u =>
+        {
+            var roleCodes = u.Roles.SelectMany(r => r.Permissions).Select(p => p.PermissionCode).ToHashSet();
+            var denied = u.UserPermissions.Where(up => up.IsGranted == false).Select(up => up.Permission?.PermissionCode ?? "").ToHashSet();
+            var allowed = u.UserPermissions.Where(up => up.IsGranted != false).Select(up => up.Permission?.PermissionCode ?? "").ToHashSet();
+            return (roleCodes.Union(allowed).Except(denied)).Contains("STOCK_CHECK_COUNT");
+        })
+        .Select(u => new { UserId = u.UserId, FullName = u.FullName, Email = u.Email, IsActive = u.IsActive, Status = u.Status })
+        .OrderBy(u => u.FullName)
+        .ToList();
+
+        return new ApiResponse<object> { Success = true, Message = "Assignees retrieved successfully", Data = assignees };
+    }
+
     public async Task<ApiResponse<object>> GetNotificationsAsync(ClaimsPrincipal user, Guid? branchId)
     {
         if (!branchId.HasValue)
@@ -661,9 +702,12 @@ th {{ background: #f0f0f0; }}
                 ProductCode = item.BranchProduct?.Product?.ProductCode ?? string.Empty,
                 ProductName = item.BranchProduct?.Product?.ProductName ?? string.Empty,
                 SystemQuantity = (int)item.SystemQuantity,
+                CurrentActualStock = item.BranchProduct?.ActualStock ?? item.SystemQuantity,
                 ActualQuantity = (int)item.ActualQuantity,
                 Discrepancy = (int)item.Discrepancy,
-                ReasonNote = null,
+                // actual_quantity NOT NULL nen dung trang thai phieu de biet da dem hay chua.
+                IsCounted = stockTicket.Status == "PENDING" || stockTicket.Status == "COMPLETED",
+                ReasonNote = item.Notes,
                 UnitName = item.UnitName ?? item.BranchProduct?.Product?.BaseUnit
             }).ToList() ?? new()
         };
