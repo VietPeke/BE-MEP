@@ -60,6 +60,7 @@ namespace MEP_Management_System.Controllers.InventoryController
         }
 
         [HttpPost("{id:guid}/fill-actual")]
+        [HasPermission(PermissionConstants.STOCK_CHECK_COUNT)]
         public async Task<IActionResult> FillActualQuantities(Guid id, [FromBody] FillActualQuantitiesDto dto)
         {
             var result = await _inventoryCheckService.FillActualQuantitiesAsync(User, id, dto, GetCurrentBranchId());
@@ -67,6 +68,7 @@ namespace MEP_Management_System.Controllers.InventoryController
         }
 
         [HttpPost("{id:guid}/approve")]
+        [HasPermission(PermissionConstants.STOCK_CHECK_APPROVE)]
         public async Task<IActionResult> ApproveInventoryCheck(Guid id)
         {
             var result = await _inventoryCheckService.ApproveInventoryCheckAsync(User, id, GetCurrentBranchId());
@@ -74,6 +76,7 @@ namespace MEP_Management_System.Controllers.InventoryController
         }
 
         [HttpPost("{id:guid}/reject")]
+        [HasPermission(PermissionConstants.STOCK_CHECK_APPROVE)]
         public async Task<IActionResult> RejectOrRequestRecount(Guid id, [FromBody] RejectOrRecountDto dto)
         {
             var result = await _inventoryCheckService.RejectOrRequestRecountAsync(User, id, dto, GetCurrentBranchId());
@@ -81,6 +84,7 @@ namespace MEP_Management_System.Controllers.InventoryController
         }
 
         [HttpPost("{id:guid}/cancel")]
+        [HasPermission(PermissionConstants.STOCK_CHECK_CANCEL)]
         public async Task<IActionResult> CancelInventoryCheck(Guid id, [FromBody] CancelTicketDto dto)
         {
             var result = await _inventoryCheckService.CancelInventoryCheckAsync(User, id, dto, GetCurrentBranchId());

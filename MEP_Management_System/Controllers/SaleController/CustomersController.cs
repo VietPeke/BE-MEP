@@ -30,7 +30,7 @@ public class CustomersController : ControllerBase
 
     // GET /api/pos/customers
     [HttpGet]
-    [Authorize]
+    [HasPermission(PermissionConstants.CUSTOMER_VIEW)]
     public async Task<ActionResult<PageResultDto<CustomerDto>>> GetCustomers(
         [FromQuery] string? search, [FromQuery] string? group,
         [FromQuery] int page = 1, [FromQuery] int pageSize = 50)
@@ -51,7 +51,7 @@ public class CustomersController : ControllerBase
 
     // GET /api/pos/customers/all?search=
     [HttpGet("all")]
-    [Authorize]
+    [HasPermission(PermissionConstants.CUSTOMER_VIEW)]
     public async Task<ActionResult<List<CustomerDto>>> GetAllCustomers([FromQuery] string? search)
     {
         var branchId = GetBranchId();
@@ -97,7 +97,7 @@ public class CustomersController : ControllerBase
 
     // GET /api/pos/customers/{id}
     [HttpGet("{id:guid}")]
-    [Authorize]
+    [HasPermission(PermissionConstants.CUSTOMER_VIEW)]
     public async Task<ActionResult<CustomerDto>> GetCustomer(Guid id)
     {
         var customer = await _customerService.GetCustomerAsync(id, GetBranchId());
@@ -125,7 +125,7 @@ public class CustomersController : ControllerBase
 
     // GET /api/pos/customers/{id}/orders
     [HttpGet("{id:guid}/orders")]
-    [Authorize]
+    [HasPermission(PermissionConstants.CUSTOMER_VIEW)]
     public async Task<ActionResult<PageResultDto<CustomerOrderDto>>> GetCustomerOrders(
         Guid id, [FromQuery] int page = 1, [FromQuery] int pageSize = 20)
     {

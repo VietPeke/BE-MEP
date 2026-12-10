@@ -9,6 +9,7 @@ namespace MEP_Management_System.Controllers.InventoryController
 {
     [ApiController]
     [Route("api/[controller]")]
+    [Authorize]
     public class LocationsController : ControllerBase
     {
         private readonly ILocationService _locationService;

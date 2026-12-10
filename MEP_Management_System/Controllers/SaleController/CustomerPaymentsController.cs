@@ -1,12 +1,15 @@
 using System.Security.Claims;
+using MEP_Management_System.Authorization;
 using MEP_Management_System.Services;
 using MEP_Management_System.Services.SaleServices;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 
 namespace MEP_Management_System.Controllers.SaleController;
 
 [ApiController]
 [Route("api/pos/customers")]
+[Authorize]
 public class CustomerPaymentsController : ControllerBase
 {
     private readonly ICustomerPaymentService _customerPaymentService;
@@ -29,6 +32,7 @@ public class CustomerPaymentsController : ControllerBase
     }
 
     [HttpPost("{customerId:guid}/payments")]
+    [HasPermission(PermissionConstants.PAYMENT_CREATE)]
     public async Task<IActionResult> RecordPayment(Guid customerId, [FromBody] RecordCustomerPaymentRequest request)
     {
         var (paymentId, currentDebt, advanceBalance) = await _customerPaymentService.RecordPaymentAsync(
