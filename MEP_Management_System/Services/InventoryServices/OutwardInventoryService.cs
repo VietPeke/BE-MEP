@@ -244,12 +244,12 @@ public class OutwardInventoryService : IOutwardInventoryService
             if (saleCodes.Count > 0)
             {
                 var custMap = await _context.Invoices.AsNoTracking()
-                    .Where(inv => saleCodes.Contains(inv.InvoiceCode!) && inv.Order != null && inv.Order.Customer != null)
-                    .Select(inv => new { inv.InvoiceCode, Name = inv.Order!.Customer!.CustomerName })
+                    .Where(inv => inv.InvoiceCode != null && saleCodes.Contains(inv.InvoiceCode) && inv.Order != null)
+                    .Select(inv => new { inv.InvoiceCode, Name = inv.Order!.Customer != null ? inv.Order.Customer.CustomerName : "Khách lẻ" })
                     .ToDictionaryAsync(x => x.InvoiceCode!, x => x.Name);
                 foreach (var d in dtos)
-                    if (d.TicketType == "SALE" && string.IsNullOrEmpty(d.PartyName) && custMap.TryGetValue(d.TicketCode, out var cn))
-                        d.PartyName = cn;
+                    if (d.TicketType == "SALE" && string.IsNullOrEmpty(d.PartyName))
+                        d.PartyName = custMap.TryGetValue(d.TicketCode, out var cn) ? cn : "Khách bán hàng";
             }
 
             return new ApiResponse<PaginatedResponse<OutwardInventoryResponseDto>>
