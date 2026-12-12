@@ -297,6 +297,50 @@ public class InwardInventoryServiceImpl : IInwardInventoryService
 
             _context.StockTickets.Add(stockTicket);
 
+            var lookupValues = dto.Items
+                .SelectMany(item => new[] { item.Id, item.ProductCode, item.NewProduct?.ProductCode })
+                .Where(value => !string.IsNullOrWhiteSpace(value))
+                .Select(value => value!.Trim())
+                .Distinct()
+                .ToList();
+            var lookupIds = lookupValues
+                .Select(value => Guid.TryParse(value, out var id) ? (Guid?)id : null)
+                .Where(id => id.HasValue)
+                .Select(id => id!.Value)
+                .ToList();
+            var lookupCodes = lookupValues
+                .Where(value => !Guid.TryParse(value, out _))
+                .ToList();
+
+            var branchProductsQuery = _context.BranchProducts
+                .Include(bp => bp.Product)
+                .Where(bp => bp.BranchId == resolvedBranchId.Value);
+            branchProductsQuery = lookupIds.Count == 0 && lookupCodes.Count == 0
+                ? branchProductsQuery.Where(_ => false)
+                : branchProductsQuery.Where(bp =>
+                    lookupIds.Contains(bp.BranchProductId) ||
+                    lookupIds.Contains(bp.ProductId) ||
+                    (bp.Product != null && lookupCodes.Contains(bp.Product.ProductCode)));
+            var branchProducts = await branchProductsQuery.ToListAsync();
+            var branchProductsById = branchProducts.ToDictionary(bp => bp.BranchProductId);
+            var branchProductsByProductId = branchProducts
+                .GroupBy(bp => bp.ProductId)
+                .ToDictionary(group => group.Key, group => group.First());
+            var branchProductsByCode = branchProducts
+                .Where(bp => bp.Product != null)
+                .GroupBy(bp => bp.Product!.ProductCode)
+                .ToDictionary(group => group.Key, group => group.First(), StringComparer.Ordinal);
+
+            var products = await _context.Products
+                .Where(product =>
+                    lookupIds.Contains(product.ProductId) ||
+                    lookupCodes.Contains(product.ProductCode))
+                .ToListAsync();
+            var productsById = products.ToDictionary(product => product.ProductId);
+            var productsByCode = products
+                .GroupBy(product => product.ProductCode)
+                .ToDictionary(group => group.Key, group => group.First(), StringComparer.Ordinal);
+
             foreach (var item in dto.Items)
             {
                 Guid parsedId;
@@ -310,12 +354,17 @@ public class InwardInventoryServiceImpl : IInwardInventoryService
                     isGuid = Guid.TryParse(item.Id, out parsedId);
                 }
 
-                var branchProduct = await _context.BranchProducts
-                    .Include(bp => bp.Product)
-                    .FirstOrDefaultAsync(bp =>
-                        ((isGuid && (bp.BranchProductId == parsedId || bp.ProductId == parsedId))
-                        || (!isGuid && bp.Product != null && bp.Product.ProductCode == item.Id))
-                        && bp.BranchId == resolvedBranchId.Value);
+                BranchProduct? branchProduct = null;
+                if (isGuid)
+                {
+                    branchProductsById.TryGetValue(parsedId, out branchProduct);
+                    if (branchProduct == null)
+                        branchProductsByProductId.TryGetValue(parsedId, out branchProduct);
+                }
+                else if (!string.IsNullOrWhiteSpace(item.Id))
+                {
+                    branchProductsByCode.TryGetValue(item.Id, out branchProduct);
+                }
 
                 Guid actualBranchProductId;
                 var effectiveCostPrice = item.CostPrice > 0 ? item.CostPrice : (branchProduct?.CostPrice ?? 0);
@@ -325,13 +374,17 @@ public class InwardInventoryServiceImpl : IInwardInventoryService
                     Product? product = null;
 
                     if (!string.IsNullOrWhiteSpace(item.Id))
-                        product = await _context.Products.FirstOrDefaultAsync(p =>
-                            (isGuid && p.ProductId == parsedId) || (!isGuid && p.ProductCode == item.Id));
+                    {
+                        if (isGuid)
+                            productsById.TryGetValue(parsedId, out product);
+                        else
+                            productsByCode.TryGetValue(item.Id, out product);
+                    }
 
                     if (product == null && item.NewProduct != null)
                     {
                         var newCode = item.NewProduct.ProductCode;
-                        var existing = await _context.Products.FirstOrDefaultAsync(p => p.ProductCode == newCode);
+                        productsByCode.TryGetValue(newCode, out var existing);
                         if (existing != null)
                         {
                             // San pham cu da bi xoa (Status = -1) -> doi ma cu thanh rac, giai phong ma goc
@@ -339,6 +392,8 @@ public class InwardInventoryServiceImpl : IInwardInventoryService
                             {
                                 existing.ProductCode = $"_DEL_{Guid.NewGuid():N}"[..20];
                                 await _context.SaveChangesAsync();
+                                productsByCode.Remove(newCode);
+                                productsByCode[existing.ProductCode] = existing;
                             }
                             else
                             {
@@ -372,12 +427,14 @@ public class InwardInventoryServiceImpl : IInwardInventoryService
                             throw new InvalidOperationException(
                                 $"Không thể tạo sản phẩm mới '{item.NewProduct.ProductCode}': {ex.InnerException?.Message ?? ex.Message}", ex);
                         }
+                        productsById[product.ProductId] = product;
+                        productsByCode[product.ProductCode] = product;
                     }
 
                     if (product == null && !string.IsNullOrWhiteSpace(item.ProductCode) && !string.IsNullOrWhiteSpace(item.ProductName))
                     {
                         var newCode = item.ProductCode;
-                        var existing = await _context.Products.FirstOrDefaultAsync(p => p.ProductCode == newCode);
+                        productsByCode.TryGetValue(newCode, out var existing);
                         if (existing != null)
                         {
                             // San pham cu da bi xoa (Status = -1) -> doi ma cu thanh rac, giai phong ma goc
@@ -385,6 +442,8 @@ public class InwardInventoryServiceImpl : IInwardInventoryService
                             {
                                 existing.ProductCode = $"_DEL_{Guid.NewGuid():N}"[..20];
                                 await _context.SaveChangesAsync();
+                                productsByCode.Remove(newCode);
+                                productsByCode[existing.ProductCode] = existing;
                             }
                             else
                             {
@@ -417,6 +476,8 @@ public class InwardInventoryServiceImpl : IInwardInventoryService
                             throw new InvalidOperationException(
                                 $"Không thể tạo sản phẩm mới '{item.ProductCode}': {ex.InnerException?.Message ?? ex.Message}", ex);
                         }
+                        productsById[product.ProductId] = product;
+                        productsByCode[product.ProductCode] = product;
                     }
 
                     if (product == null)
@@ -427,6 +488,7 @@ public class InwardInventoryServiceImpl : IInwardInventoryService
                         BranchProductId = Guid.NewGuid(),
                         BranchId = resolvedBranchId.Value,
                         ProductId = product.ProductId,
+                        Product = product,
                         CostPrice = effectiveCostPrice,
                         SellPrice = 0,
                         ActualStock = 0,
@@ -438,6 +500,9 @@ public class InwardInventoryServiceImpl : IInwardInventoryService
 
                     _context.BranchProducts.Add(branchProduct);
                     await _context.SaveChangesAsync();
+                    branchProductsById[branchProduct.BranchProductId] = branchProduct;
+                    branchProductsByProductId[branchProduct.ProductId] = branchProduct;
+                    branchProductsByCode[product.ProductCode] = branchProduct;
                     actualBranchProductId = branchProduct.BranchProductId;
                 }
                 else
