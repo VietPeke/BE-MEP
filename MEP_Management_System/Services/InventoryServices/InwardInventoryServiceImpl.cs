@@ -713,47 +713,47 @@ public class InwardInventoryServiceImpl : IInwardInventoryService
 
             var connection = (NpgsqlConnection)_context.Database.GetDbConnection();
             var dbTransaction = (NpgsqlTransaction)transaction.GetDbTransaction();
-            await using var batch = BuildInventoryUpdateBatch(connection, dbTransaction, stockTicket.TicketType!, updates);
-            await using var reader = await batch.ExecuteReaderAsync();
-
-            // Mỗi result set giữ đúng thứ tự dòng để ledger ghi lại tồn sau từng lần nhập.
-            for (var index = 0; index < updates.Count; index++)
+            await using (var batch = BuildInventoryUpdateBatch(connection, dbTransaction, stockTicket.TicketType!, updates))
             {
-                var (item, unitPrice) = updates[index];
-                decimal? stockAfter = null;
-                decimal? averageCostAfter = null;
-                if (await reader.ReadAsync())
+                await using var reader = await batch.ExecuteReaderAsync();
+
+                // Mỗi result set giữ đúng thứ tự dòng để ledger ghi lại tồn sau từng lần nhập.
+                for (var index = 0; index < updates.Count; index++)
                 {
-                    stockAfter = reader.GetDecimal(0);
-                    averageCostAfter = reader.GetDecimal(1);
-                    item.ActualQuantity = stockAfter.Value;
-                    item.SystemQuantity = stockAfter.Value - item.Discrepancy;
+                    var (item, unitPrice) = updates[index];
+                    if (!await reader.ReadAsync())
+                        throw new InvalidOperationException($"Không nhận được kết quả cập nhật tồn kho cho dòng {index + 1}.");
+
+                    var stockAfter = reader.GetDecimal(0);
+                    var averageCostAfter = reader.GetDecimal(1);
+                    item.ActualQuantity = stockAfter;
+                    item.SystemQuantity = stockAfter - item.Discrepancy;
 
                     if (item.BranchProduct != null &&
                         productsById.TryGetValue(item.BranchProduct.ProductId, out var product))
                         product.SupplierId = stockTicket.SupplierId;
+
+                    var ledger = new InventoryLedger
+                    {
+                        LedgerId = Guid.NewGuid(),
+                        BranchId = stockTicket.BranchId,
+                        BranchProductId = item.BranchProductId,
+                        DocType = stockTicket.TicketType ?? "PURCHASE",
+                        DocId = stockTicket.StockTicketId,
+                        DocCode = stockTicket.TicketCode,
+                        TransactionTime = DateTime.UtcNow,
+                        QtyChange = item.Discrepancy,
+                        UnitCostPrice = Math.Round(unitPrice, 4),
+                        TotalCostValue = Math.Round(item.Discrepancy * unitPrice, 4),
+                        StockAfter = stockAfter,
+                        AvgCostAfter = Math.Round(averageCostAfter, 4),
+                        CreatedAt = DateTime.UtcNow
+                    };
+                    _context.InventoryLedgers.Add(ledger);
+
+                    if (index < updates.Count - 1 && !await reader.NextResultAsync())
+                        throw new InvalidOperationException("Không nhận được kết quả cập nhật tồn kho cho toàn bộ dòng phiếu.");
                 }
-
-                var ledger = new InventoryLedger
-                {
-                    LedgerId = Guid.NewGuid(),
-                    BranchId = stockTicket.BranchId,
-                    BranchProductId = item.BranchProductId,
-                    DocType = stockTicket.TicketType ?? "PURCHASE",
-                    DocId = stockTicket.StockTicketId,
-                    DocCode = stockTicket.TicketCode,
-                    TransactionTime = DateTime.UtcNow,
-                    QtyChange = item.Discrepancy,
-                    UnitCostPrice = Math.Round(unitPrice, 4),
-                    TotalCostValue = Math.Round(item.Discrepancy * unitPrice, 4),
-                    StockAfter = stockAfter ?? 0,
-                    AvgCostAfter = Math.Round(averageCostAfter ?? unitPrice, 4),
-                    CreatedAt = DateTime.UtcNow
-                };
-                _context.InventoryLedgers.Add(ledger);
-
-                if (index < updates.Count - 1 && !await reader.NextResultAsync())
-                    throw new InvalidOperationException("Không nhận được kết quả cập nhật tồn kho cho toàn bộ dòng phiếu.");
             }
 
             // Chuyen trang thai sang COMPLETED
