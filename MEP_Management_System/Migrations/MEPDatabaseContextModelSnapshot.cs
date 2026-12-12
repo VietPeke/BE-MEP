@@ -1844,8 +1844,13 @@ namespace MEP_Management_System.Migrations
 
                     b.HasIndex("UpdatedBy");
 
-                    b.HasIndex(new[] { "ProductCode" }, "products_product_code_key")
-                        .IsUnique();
+                    b.HasIndex(new[] { "BranchId", "ProductCode" }, "products_branch_product_code_key")
+                        .IsUnique()
+                        .HasFilter("\"BranchId\" IS NOT NULL");
+
+                    b.HasIndex(new[] { "ProductCode" }, "products_unassigned_product_code_key")
+                        .IsUnique()
+                        .HasFilter("\"BranchId\" IS NULL");
 
                     b.ToTable("products", (string)null);
                 });

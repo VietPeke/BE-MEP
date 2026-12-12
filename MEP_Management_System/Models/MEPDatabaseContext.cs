@@ -837,7 +837,12 @@ public virtual DbSet<SupplierPayment> SupplierPayments { get; set; }
 
             entity.ToTable("products");
 
-            entity.HasIndex(e => e.ProductCode, "products_product_code_key").IsUnique();
+            entity.HasIndex(e => new { e.BranchId, e.ProductCode }, "products_branch_product_code_key")
+                .IsUnique()
+                .HasFilter("\"BranchId\" IS NOT NULL");
+            entity.HasIndex(e => e.ProductCode, "products_unassigned_product_code_key")
+                .IsUnique()
+                .HasFilter("\"BranchId\" IS NULL");
 
             entity.Property(e => e.ProductId)
                 .HasDefaultValueSql("uuid_generate_v4()")
@@ -2677,5 +2682,3 @@ public virtual DbSet<SupplierPayment> SupplierPayments { get; set; }
 
     partial void OnModelCreatingPartial(ModelBuilder modelBuilder);
 }
-
-

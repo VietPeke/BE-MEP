@@ -294,18 +294,23 @@ public class InwardInventoryServiceImpl : IInwardInventoryService
                 .ToList();
             var lookupCodes = lookupValues
                 .Where(value => !Guid.TryParse(value, out _))
+                .Select(value => value.ToUpperInvariant())
+                .Distinct(StringComparer.OrdinalIgnoreCase)
                 .ToList();
 
             var branchProductsQuery = _context.BranchProducts
                 .Include(bp => bp.Product)
-                .Where(bp => bp.BranchId == resolvedBranchId.Value);
+                .Where(bp => bp.BranchId == resolvedBranchId.Value &&
+                             (bp.Product.BranchId == null || bp.Product.BranchId == resolvedBranchId.Value));
             branchProductsQuery = lookupIds.Count == 0 && lookupCodes.Count == 0
                 ? branchProductsQuery.Where(_ => false)
                 : branchProductsQuery.Where(bp =>
                     lookupIds.Contains(bp.BranchProductId) ||
                     lookupIds.Contains(bp.ProductId) ||
-                    (bp.Product != null && lookupCodes.Contains(bp.Product.ProductCode)));
-            var branchProducts = await branchProductsQuery.ToListAsync();
+                    (bp.Product != null && lookupCodes.Contains(bp.Product.ProductCode.ToUpper())));
+            var branchProducts = await branchProductsQuery
+                .OrderByDescending(bp => bp.Product!.BranchId == resolvedBranchId.Value)
+                .ToListAsync();
             var branchProductsById = branchProducts.ToDictionary(bp => bp.BranchProductId);
             var branchProductsByProductId = branchProducts
                 .GroupBy(bp => bp.ProductId)
@@ -313,17 +318,19 @@ public class InwardInventoryServiceImpl : IInwardInventoryService
             var branchProductsByCode = branchProducts
                 .Where(bp => bp.Product != null)
                 .GroupBy(bp => bp.Product!.ProductCode)
-                .ToDictionary(group => group.Key, group => group.First(), StringComparer.Ordinal);
+                .ToDictionary(group => group.Key, group => group.First(), StringComparer.OrdinalIgnoreCase);
 
             var products = await _context.Products
                 .Where(product =>
-                    lookupIds.Contains(product.ProductId) ||
-                    lookupCodes.Contains(product.ProductCode))
+                    (product.BranchId == null || product.BranchId == resolvedBranchId.Value) &&
+                    (lookupIds.Contains(product.ProductId) ||
+                     lookupCodes.Contains(product.ProductCode.ToUpper())))
+                .OrderByDescending(product => product.BranchId == resolvedBranchId.Value)
                 .ToListAsync();
             var productsById = products.ToDictionary(product => product.ProductId);
             var productsByCode = products
                 .GroupBy(product => product.ProductCode)
-                .ToDictionary(group => group.Key, group => group.First(), StringComparer.Ordinal);
+                .ToDictionary(group => group.Key, group => group.First(), StringComparer.OrdinalIgnoreCase);
 
             var deletedProductsToRename = new Dictionary<Guid, Product>();
             foreach (var item in dto.Items)

@@ -45,7 +45,14 @@ public class ProductServiceImpl : IProductService
 
         var query = _context.BranchProducts
             .Include(bp => bp.Product)
-            .Where(bp => bp.BranchId == branchId && bp.IsActive == 1 && bp.Product.Status == 1)
+            .Where(bp => bp.BranchId == branchId &&
+                         (bp.Product.BranchId == branchId ||
+                          (bp.Product.BranchId == null &&
+                           !_context.Products.Any(product =>
+                               product.BranchId == branchId &&
+                               product.ProductCode.ToLower() == bp.Product.ProductCode.ToLower()))) &&
+                         bp.IsActive != -1 &&
+                         (bp.Product.Status == null || bp.Product.Status != -1))
             .AsQueryable();
 
         if (!string.IsNullOrWhiteSpace(searchTerm))
@@ -113,6 +120,10 @@ public class ProductServiceImpl : IProductService
                 .AsNoTracking()
                 .Where(product =>
                     (product.BranchId == null || product.BranchId == branchId) &&
+                    (product.BranchId == branchId ||
+                     !_context.Products.Any(currentProduct =>
+                         currentProduct.BranchId == branchId &&
+                         currentProduct.ProductCode.ToUpper() == product.ProductCode.ToUpper())) &&
                     (product.Status == null || product.Status != -1) &&
                     normalizedCodes.Contains(product.ProductCode.Trim().ToUpper()))
                 .GroupJoin(
@@ -178,6 +189,11 @@ public class ProductServiceImpl : IProductService
             .Include(bp => bp.Product).ThenInclude(p => p.UpdatedByUser)
             .Where(bp => bp.BranchId == branchId)
             .Where(bp => bp.IsActive != -1 &&
+                         (bp.Product.BranchId == branchId ||
+                          (bp.Product.BranchId == null &&
+                           !_context.Products.Any(product =>
+                               product.BranchId == branchId &&
+                               product.ProductCode.ToLower() == bp.Product.ProductCode.ToLower()))) &&
                          (bp.Product.Status == null || bp.Product.Status != -1))
             .AsQueryable();
 
@@ -247,7 +263,14 @@ public class ProductServiceImpl : IProductService
         {
             var fallbackResults = await _context.BranchProducts
                 .Include(bp => bp.Product).ThenInclude(p => p.MediaResources)
-                .Where(bp => bp.BranchId == branchId && bp.IsActive == 1 && bp.Product.Status == 1)
+                .Where(bp => bp.BranchId == branchId &&
+                             (bp.Product.BranchId == branchId ||
+                              (bp.Product.BranchId == null &&
+                               !_context.Products.Any(product =>
+                                   product.BranchId == branchId &&
+                                   product.ProductCode.ToLower() == bp.Product.ProductCode.ToLower()))) &&
+                             bp.IsActive == 1 &&
+                             (bp.Product.Status == null || bp.Product.Status != -1))
                 .OrderByDescending(bp => bp.Product.CreatedAt)
                 .Take(Math.Clamp(limit, 1, 50))
                 .Select(bp => new ProductSearchResultDto
@@ -272,7 +295,14 @@ public class ProductServiceImpl : IProductService
 
         var results = await _context.BranchProducts
             .Include(bp => bp.Product).ThenInclude(p => p.MediaResources)
-            .Where(bp => bp.BranchId == branchId && bp.IsActive == 1 && bp.Product.Status == 1)
+            .Where(bp => bp.BranchId == branchId &&
+                         (bp.Product.BranchId == branchId ||
+                          (bp.Product.BranchId == null &&
+                           !_context.Products.Any(product =>
+                               product.BranchId == branchId &&
+                               product.ProductCode.ToLower() == bp.Product.ProductCode.ToLower()))) &&
+                         bp.IsActive == 1 &&
+                         (bp.Product.Status == null || bp.Product.Status != -1))
             .Where(bp =>
                 bp.Product.ProductCode.ToLower().Contains(trimmedTerm) ||
                 bp.Product.ProductName.ToLower().Contains(trimmedTerm) ||
@@ -369,7 +399,9 @@ public class ProductServiceImpl : IProductService
             .Include(b => b.Product).ThenInclude(p => p.ProductConversionUnits)
             .Include(b => b.Product).ThenInclude(p => p.CreatedByUser)
             .Include(b => b.Product).ThenInclude(p => p.UpdatedByUser)
-            .FirstOrDefaultAsync(b => b.ProductId == id && b.BranchId == branchId);
+            .FirstOrDefaultAsync(b => b.ProductId == id &&
+                                      b.BranchId == branchId &&
+                                      (b.Product.BranchId == null || b.Product.BranchId == branchId));
 
         if (bp == null)
             throw new KeyNotFoundException($"No product with ID: {id}");
@@ -391,6 +423,7 @@ public class ProductServiceImpl : IProductService
 
         bool isCodeExist = await _context.BranchProducts
             .AnyAsync(bp => bp.BranchId == branchId.Value &&
+                            (bp.Product.BranchId == null || bp.Product.BranchId == branchId) &&
                             bp.IsActive != -1 &&
                             bp.Product.Status != -1 &&
                             bp.Product.ProductCode.ToLower() == dto.ProductCode.Trim().ToLower());
@@ -507,7 +540,9 @@ public class ProductServiceImpl : IProductService
             .Include(b => b.Product).ThenInclude(p => p.MediaResources)
             .Include(b => b.Product).ThenInclude(p => p.ProductAttributes)
             .Include(b => b.Product).ThenInclude(p => p.ProductConversionUnits)
-            .FirstOrDefaultAsync(b => b.ProductId == id && b.BranchId == branchId);
+            .FirstOrDefaultAsync(b => b.ProductId == id &&
+                                      b.BranchId == branchId &&
+                                      (b.Product.BranchId == null || b.Product.BranchId == branchId));
 
         if (bp == null)
             throw new KeyNotFoundException($"No product with ID: {id} in the branch");
@@ -524,6 +559,7 @@ public class ProductServiceImpl : IProductService
 
         bool isCodeExist = await _context.BranchProducts
             .AnyAsync(otherBp => otherBp.BranchId == branchId.Value &&
+                                  (otherBp.Product.BranchId == null || otherBp.Product.BranchId == branchId) &&
                                   otherBp.ProductId != id &&
                                   otherBp.IsActive != -1 &&
                                   otherBp.Product.Status != -1 &&
@@ -575,11 +611,11 @@ public class ProductServiceImpl : IProductService
             var hasAnySellableUnit = dto.DirectSale == true || (dto.ConversionUnits != null && dto.ConversionUnits.Any(u => u.DirectSale == true));
             if (hasAnySellableUnit)
             {
-                if (bp.IsActive != 1) { bp.IsActive = 1; if (bp.Product != null) bp.Product.Status = 1; }
+                if (bp.IsActive != 1) bp.IsActive = 1;
             }
             else
             {
-                if (bp.IsActive != 0) { bp.IsActive = 0; if (bp.Product != null) bp.Product.Status = 0; }
+                if (bp.IsActive != 0) bp.IsActive = 0;
             }
 
             _context.BranchProducts.Update(bp);
@@ -663,7 +699,9 @@ public class ProductServiceImpl : IProductService
     {
         var bp = await _context.BranchProducts
             .Include(b => b.Product)
-            .FirstOrDefaultAsync(b => b.ProductId == id && b.BranchId == branchId);
+            .FirstOrDefaultAsync(b => b.ProductId == id &&
+                                      b.BranchId == branchId &&
+                                      (b.Product.BranchId == null || b.Product.BranchId == branchId));
 
         if (bp == null)
             throw new KeyNotFoundException($"No product with ID: {id}");
@@ -708,7 +746,9 @@ public class ProductServiceImpl : IProductService
     {
         var bp = await _context.BranchProducts
             .Include(b => b.Product)
-            .FirstOrDefaultAsync(b => b.ProductId == id && b.BranchId == branchId);
+            .FirstOrDefaultAsync(b => b.ProductId == id &&
+                                      b.BranchId == branchId &&
+                                      (b.Product.BranchId == null || b.Product.BranchId == branchId));
 
         if (bp == null)
             throw new KeyNotFoundException($"No product with ID {id} belongs to this branch");
@@ -732,15 +772,6 @@ public class ProductServiceImpl : IProductService
         else
         {
             bp.DirectSale = 0;
-            var conversionUnits = await _context.ProductConversionUnits
-                .Where(u => u.ProductId == bp.ProductId && u.DirectSale == 1).ToListAsync();
-            foreach (var cu in conversionUnits) cu.DirectSale = 0;
-        }
-
-        if (bp.Product != null)
-        {
-            bp.Product.Status = statusVal;
-            _context.Products.Update(bp.Product);
         }
 
         _context.BranchProducts.Update(bp);
@@ -759,7 +790,9 @@ public class ProductServiceImpl : IProductService
 
         var bps = await _context.BranchProducts
             .Include(b => b.Product)
-            .Where(b => b.BranchId == branchId && request.Ids.Contains(b.ProductId))
+            .Where(b => b.BranchId == branchId &&
+                        (b.Product.BranchId == null || b.Product.BranchId == branchId) &&
+                        request.Ids.Contains(b.ProductId))
             .ToListAsync();
 
         if (!bps.Any())
@@ -789,15 +822,6 @@ public class ProductServiceImpl : IProductService
             else
             {
                 bp.DirectSale = 0;
-                var conversionUnits = await _context.ProductConversionUnits
-                    .Where(u => u.ProductId == bp.ProductId && u.DirectSale == 1).ToListAsync();
-                foreach (var cu in conversionUnits) cu.DirectSale = 0;
-            }
-
-            if (bp.Product != null)
-            {
-                bp.Product.Status = statusVal;
-                _context.Products.Update(bp.Product);
             }
 
             _context.BranchProducts.Update(bp);
@@ -826,7 +850,10 @@ public class ProductServiceImpl : IProductService
         // cung ma van ton tai o chi nhanh khac). San pham da xoa (Status=-1, ma doi thanh d_*)
         // cung duoc giai phong ma de tai su dung.
         var existingCodes = await _context.BranchProducts
-            .Where(bp => bp.BranchId == branchId && bp.IsActive != -1 && bp.Product.Status != -1)
+            .Where(bp => bp.BranchId == branchId &&
+                         (bp.Product.BranchId == null || bp.Product.BranchId == branchId) &&
+                         bp.IsActive != -1 &&
+                         bp.Product.Status != -1)
             .Select(bp => bp.Product.ProductCode.ToLower())
             .Concat(_context.Products
                 .Where(p => p.BranchId == branchId && p.Status != -1)
@@ -1430,7 +1457,7 @@ public class ProductServiceImpl : IProductService
     {
         var p = bp.Product;
 
-        string productStatus = p.Status == 0 ? "inactive" : "active";
+        string productStatus = bp.IsActive == 1 ? "active" : "inactive";
         string stockStatus = bp.ActualStock > 0
             ? (bp.ActualStock > (bp.MinimumStock ?? 0) ? "San hang" : "Sap het")
             : "Het hang";

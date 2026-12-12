@@ -31,7 +31,7 @@ public class POSProductService : IPOSProductService
             AvailableStock = b.AvailableStock,
             WarrantyQuantity = b.WarrantyQuantity,
             ImageUrl = b.Product?.MediaResources?.Where(m => m.IsPrimary == 1).Select(m => m.MediaUrl).FirstOrDefault(),
-            ProductStatus = b.Product?.Status == 1 ? "active" : "inactive",
+            ProductStatus = b.IsActive == 1 ? "active" : "inactive",
             DirectSale = b.DirectSale == 1,
             ConversionUnits = b.Product?.ProductConversionUnits
                 ?.Where(u => u.DirectSale == 1)
@@ -53,7 +53,13 @@ public class POSProductService : IPOSProductService
             .ThenInclude(p => p!.ProductConversionUnits)
             .Include(b => b.Product)
             .ThenInclude(p => p!.MediaResources)
-            .Where(b => b.BranchId == branchId && b.Product != null && (b.Product.BranchId == null || b.Product.BranchId == branchId))
+            .Where(b => b.BranchId == branchId &&
+                        b.Product != null &&
+                        (b.Product.BranchId == branchId ||
+                         (b.Product.BranchId == null &&
+                          !_context.Products.Any(product =>
+                              product.BranchId == branchId &&
+                              product.ProductCode.ToLower() == b.Product.ProductCode.ToLower()))))
             .Where(b => b.IsActive == 1 && (b.Product!.Status == null || b.Product!.Status != -1))
             .Where(b => b.SellPrice > 0);
 
