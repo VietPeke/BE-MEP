@@ -418,15 +418,6 @@ public class InwardInventoryServiceImpl : IInwardInventoryService
                             BranchId = resolvedBranchId
                         };
                         _context.Products.Add(product);
-                        try
-                        {
-                            await _context.SaveChangesAsync();
-                        }
-                        catch (Exception ex)
-                        {
-                            throw new InvalidOperationException(
-                                $"Không thể tạo sản phẩm mới '{item.NewProduct.ProductCode}': {ex.InnerException?.Message ?? ex.Message}", ex);
-                        }
                         productsById[product.ProductId] = product;
                         productsByCode[product.ProductCode] = product;
                     }
@@ -467,15 +458,6 @@ public class InwardInventoryServiceImpl : IInwardInventoryService
                             BranchId = resolvedBranchId
                         };
                         _context.Products.Add(product);
-                        try
-                        {
-                            await _context.SaveChangesAsync();
-                        }
-                        catch (Exception ex)
-                        {
-                            throw new InvalidOperationException(
-                                $"Không thể tạo sản phẩm mới '{item.ProductCode}': {ex.InnerException?.Message ?? ex.Message}", ex);
-                        }
                         productsById[product.ProductId] = product;
                         productsByCode[product.ProductCode] = product;
                     }
@@ -497,9 +479,8 @@ public class InwardInventoryServiceImpl : IInwardInventoryService
                         IsActive = -1, // An khoi danh sach SP cho den khi xac nhan nhap kho
                         DirectSale = 0
                     };
-
                     _context.BranchProducts.Add(branchProduct);
-                    await _context.SaveChangesAsync();
+                    _context.BranchProducts.Add(branchProduct);
                     branchProductsById[branchProduct.BranchProductId] = branchProduct;
                     branchProductsByProductId[branchProduct.ProductId] = branchProduct;
                     branchProductsByCode[product.ProductCode] = branchProduct;
@@ -534,7 +515,15 @@ public class InwardInventoryServiceImpl : IInwardInventoryService
                 _context.StockTicketItems.Add(ticketItem);
             }
 
-            await _context.SaveChangesAsync();
+            try
+            {
+                await _context.SaveChangesAsync();
+            }
+            catch (Exception ex)
+            {
+                throw new InvalidOperationException(
+                    $"Không thể lưu phiếu nhập kho: {ex.InnerException?.Message ?? ex.Message}", ex);
+            }
             await transaction.CommitAsync();
 
             await TryWriteSystemLog(
