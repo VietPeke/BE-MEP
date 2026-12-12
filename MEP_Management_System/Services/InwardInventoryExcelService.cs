@@ -1,7 +1,9 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Text;
 using System.Threading.Tasks;
 using ClosedXML.Excel;
 using MEP_Management_System.DTOs.InventoryDTOs;
@@ -32,13 +34,7 @@ namespace MEP_Management_System.Services
         // Lưu tạm preview trong memory (Dictionary đơn giản)
         // Trong production nên dùng Redis hoặc Database
         private static readonly Dictionary<string, InwardInventoryExcelPreview> _previewCache = new();
-        private const int MaxRowsPerFile = 5000;
-
-        // Header Excel theo đúng thứ tự yêu cầu
-        private static readonly string[] ExpectedHeaders = new[]
-        {
-            "MaSanPham", "TenSanPham", "SoLuong", "DonGiaNhap", "GhiChu"
-        };
+        private const int MaxRowsPerFile = 6000;
 
         public InwardInventoryExcelService(
             MEPDatabaseContext context,
@@ -69,13 +65,13 @@ namespace MEP_Management_System.Services
                 var worksheet = workbook.Worksheet(1);
 
                 // Validate header
-                var headerValidation = ValidateHeader(worksheet);
-                if (!headerValidation.IsValid)
+                var columns = GetColumnMap(worksheet, out var headerError);
+                if (columns == null)
                 {
                     preview.Errors.Add(new ExcelValidationErrorDto
                     {
                         RowNumber = 1,
-                        ErrorMessage = headerValidation.ErrorMessage
+                        ErrorMessage = headerError
                     });
                     return preview;
                 }
@@ -119,11 +115,12 @@ namespace MEP_Management_System.Services
 
                     try
                     {
-                        var maSanPham = row.Cell(1).GetString()?.Trim() ?? "";
-                        var tenSanPham = row.Cell(2).GetString()?.Trim();
-                        var soLuongStr = row.Cell(3).GetString()?.Trim() ?? "";
-                        var donGiaNhapStr = row.Cell(4).GetString()?.Trim() ?? "";
-                        var ghiChu = row.Cell(5).GetString()?.Trim();
+                        var maSanPham = row.Cell(columns.ProductCode).GetString()?.Trim() ?? "";
+                        var tenSanPham = row.Cell(columns.ProductName).GetString()?.Trim();
+                        var donViTinh = columns.Unit > 0 ? row.Cell(columns.Unit).GetString()?.Trim() : null;
+                        var soLuongStr = row.Cell(columns.Quantity).GetString()?.Trim() ?? "";
+                        var donGiaNhapStr = row.Cell(columns.CostPrice).GetString()?.Trim() ?? "";
+                        var ghiChu = columns.Note > 0 ? row.Cell(columns.Note).GetString()?.Trim() : null;
 
                         // Validate required fields
                         if (string.IsNullOrEmpty(maSanPham))
@@ -193,6 +190,7 @@ namespace MEP_Management_System.Services
                                 RowNumber = rowNumber,
                                 MaSanPham = maSanPham,
                                 TenSanPham = tenSanPham,
+                                DonViTinh = donViTinh,
                                 SoLuong = soLuong,
                                 DonGiaNhap = donGiaNhap,
                                 GhiChu = ghiChu
@@ -268,7 +266,7 @@ namespace MEP_Management_System.Services
                 var productCodes = items.Select(x => x.MaSanPham).ToList();
                 var existingProducts = await _context.Products
                     .Where(p => productCodes.Contains(p.ProductCode))
-                    .Select(p => new { p.ProductId, p.ProductCode, p.ProductName })
+                    .Select(p => new { p.ProductId, p.ProductCode, p.ProductName, p.BaseUnit })
                     .ToListAsync();
 
                 var existingProductCodes = new HashSet<string>(
@@ -284,30 +282,38 @@ namespace MEP_Management_System.Services
                     .Select(p => new { p.ProductId, p.ProductCode, p.ProductName })
                     .ToListAsync();
 
+                var productNamesByName = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                foreach (var product in allProductNames)
+                {
+                    var productName = product.ProductName?.Trim();
+                    if (!string.IsNullOrEmpty(productName) && !productNamesByName.ContainsKey(productName))
+                    {
+                        productNamesByName.Add(productName, product.ProductCode);
+                    }
+                }
+
+                var productsToCreate = new List<Product>();
                 foreach (var item in items)
                 {
                     if (!existingProductCodes.Contains(item.MaSanPham))
                     {
                         // Bước 3: Mã chưa có trong DB -> kiểm tra Tên có bị trùng với sản phẩm khác không
                         var excelName = (item.TenSanPham ?? "").Trim();
-                        if (!string.IsNullOrEmpty(excelName))
+                        if (!string.IsNullOrEmpty(excelName) &&
+                            productNamesByName.TryGetValue(excelName, out var duplicateProductCode))
                         {
-                            var duplicateByName = allProductNames
-                                .FirstOrDefault(p => string.Equals(p.ProductName.Trim(), excelName, StringComparison.OrdinalIgnoreCase));
-                            if (duplicateByName != null)
+                            preview.Errors.Add(new ExcelValidationErrorDto
                             {
-                                preview.Errors.Add(new ExcelValidationErrorDto
-                                {
-                                    RowNumber = item.RowNumber,
-                                    MaSanPham = item.MaSanPham,
-                                    ErrorMessage =
-                                        $"Dòng {item.RowNumber}: Tên sản phẩm '{item.TenSanPham}' " +
-                                        $"đã tồn tại trên hệ thống với mã '{duplicateByName.ProductCode}'. " +
-                                        $"Vui lòng kiểm tra lại mã '{item.MaSanPham}' trong file Excel xem có phải gõ nhầm mã hay không."
-                                });
-                                continue;
-                            }
+                                RowNumber = item.RowNumber,
+                                MaSanPham = item.MaSanPham,
+                                ErrorMessage =
+                                    $"Dòng {item.RowNumber}: Tên sản phẩm '{item.TenSanPham}' " +
+                                    $"đã tồn tại trên hệ thống với mã '{duplicateProductCode}'. " +
+                                    $"Vui lòng kiểm tra lại mã '{item.MaSanPham}' trong file Excel xem có phải gõ nhầm mã hay không."
+                            });
+                            continue;
                         }
+
                         // Mã mới hoàn toàn, không trùng tên -> tạo Product ngay trong Parse
                         var newProductId = Guid.NewGuid();
                         var newProduct = new Product
@@ -315,14 +321,13 @@ namespace MEP_Management_System.Services
                             ProductId = newProductId,
                             ProductCode = item.MaSanPham,
                             ProductName = item.TenSanPham ?? item.MaSanPham,
-                            BaseUnit = "Cái",
+                            BaseUnit = string.IsNullOrWhiteSpace(item.DonViTinh) ? "Cái" : item.DonViTinh,
                             Status = 1,
                             SalesChannelLinked = 0,
                             CreatedAt = DateTime.UtcNow,
                             CreatedBy = userId
                         };
-                        _context.Products.Add(newProduct);
-                        await _context.SaveChangesAsync();
+                        productsToCreate.Add(newProduct);
                         item.ResolvedProductId = newProductId;
                     }
                     else
@@ -350,8 +355,15 @@ namespace MEP_Management_System.Services
                         else
                         {
                             item.TenSanPham = product.ProductName; // Cập nhật tên chính xác từ DB
+                            item.DonViTinh = product.BaseUnit;
                         }
                     }
+                }
+
+                if (productsToCreate.Count > 0)
+                {
+                    _context.Products.AddRange(productsToCreate);
+                    await _context.SaveChangesAsync();
                 }
 
                 // Chỉ lấy các dòng hợp lệ (không có lỗi)
@@ -445,15 +457,20 @@ namespace MEP_Management_System.Services
 
                 decimal totalValue = 0;
                 var ticketItems = new List<StockTicketItem>();
+                var productIds = preview.ValidRows
+                    .Where(item => item.ResolvedProductId.HasValue)
+                    .Select(item => item.ResolvedProductId!.Value)
+                    .Distinct()
+                    .ToList();
+                var branchProducts = await _context.BranchProducts
+                    .Include(bp => bp.Product)
+                    .Where(bp => bp.BranchId == preview.BranchId && productIds.Contains(bp.ProductId))
+                    .ToListAsync();
+                var branchProductsByProductId = branchProducts.ToDictionary(bp => bp.ProductId);
 
                 foreach (var item in preview.ValidRows)
                 {
-                    // Tìm hoặc tạo BranchProduct
-                    var branchProduct = await _context.BranchProducts
-                        .Include(bp => bp.Product)
-                        .FirstOrDefaultAsync(bp =>
-                            bp.ProductId == item.ResolvedProductId &&
-                            bp.BranchId == preview.BranchId);
+                    branchProductsByProductId.TryGetValue(item.ResolvedProductId!.Value, out var branchProduct);
 
                     Guid actualBranchProductId;
 
@@ -474,7 +491,7 @@ namespace MEP_Management_System.Services
                         };
 
                         _context.BranchProducts.Add(branchProduct);
-                        await _context.SaveChangesAsync();
+                        branchProductsByProductId[item.ResolvedProductId.Value] = branchProduct;
                         actualBranchProductId = branchProduct.BranchProductId;
                     }
                     else
@@ -611,17 +628,74 @@ namespace MEP_Management_System.Services
             throw new InvalidOperationException("Không tìm thấy chi nhánh hợp lệ.");
         }
 
-        private (bool IsValid, string ErrorMessage) ValidateHeader(IXLWorksheet worksheet)
+        private sealed class ExcelColumnMap
         {
-            for (int i = 0; i < ExpectedHeaders.Length; i++)
+            public int ProductCode { get; init; }
+            public int ProductName { get; init; }
+            public int Unit { get; init; }
+            public int Quantity { get; init; }
+            public int CostPrice { get; init; }
+            public int Note { get; init; }
+        }
+
+        private static ExcelColumnMap? GetColumnMap(IXLWorksheet worksheet, out string errorMessage)
+        {
+            var lastColumn = worksheet.Row(1).LastCellUsed()?.Address.ColumnNumber ?? 0;
+            var headers = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            for (var column = 1; column <= lastColumn; column++)
             {
-                var header = worksheet.Cell(1, i + 1).GetString()?.Trim() ?? "";
-                if (!string.Equals(header, ExpectedHeaders[i], StringComparison.OrdinalIgnoreCase))
+                var header = NormalizeHeader(worksheet.Cell(1, column).GetString());
+                if (!string.IsNullOrEmpty(header) && !headers.ContainsKey(header))
                 {
-                    return (false, $"Cấu trúc file Excel không đúng định dạng mẫu. Vui lòng kiểm tra lại các cột tiêu đề. Cột {i + 1}: mong đợi '{ExpectedHeaders[i]}', thực tế là '{header}'");
+                    headers.Add(header, column);
                 }
             }
-            return (true, "");
+
+            var columns = new ExcelColumnMap
+            {
+                ProductCode = FindHeader(headers, "masanpham", "mahang", "masp", "productcode", "code", "sku"),
+                ProductName = FindHeader(headers, "tensanpham", "tenhang", "tensp", "productname", "name"),
+                Unit = FindHeader(headers, "donvitinh", "dvt", "unit"),
+                Quantity = FindHeader(headers, "soluong", "quantity", "qty", "sl"),
+                CostPrice = FindHeader(headers, "dongianhap", "dongia", "costprice", "price", "cost"),
+                Note = FindHeader(headers, "ghichu", "note", "description")
+            };
+
+            var missingHeaders = new List<string>();
+            if (columns.ProductCode == 0) missingHeaders.Add("Mã hàng");
+            if (columns.ProductName == 0) missingHeaders.Add("Tên hàng");
+            if (columns.Quantity == 0) missingHeaders.Add("Số lượng");
+            if (columns.CostPrice == 0) missingHeaders.Add("Đơn giá nhập");
+
+            if (missingHeaders.Count > 0)
+            {
+                errorMessage =
+                    $"File thiếu cột bắt buộc: {string.Join(", ", missingHeaders)}. " +
+                    "Cần có các cột Mã hàng, Tên hàng, Số lượng và Đơn giá nhập.";
+                return null;
+            }
+
+            errorMessage = "";
+            return columns;
+        }
+
+        private static int FindHeader(IReadOnlyDictionary<string, int> headers, params string[] aliases)
+        {
+            foreach (var alias in aliases)
+            {
+                if (headers.TryGetValue(alias, out var column)) return column;
+            }
+
+            return 0;
+        }
+
+        private static string NormalizeHeader(string value)
+        {
+            var decomposed = value.Trim().ToLowerInvariant().Normalize(NormalizationForm.FormD);
+            var withoutMarks = new string(decomposed
+                .Where(character => CharUnicodeInfo.GetUnicodeCategory(character) != UnicodeCategory.NonSpacingMark)
+                .ToArray());
+            return new string(withoutMarks.Replace('đ', 'd').Where(char.IsLetterOrDigit).ToArray());
         }
 
         private static string GenerateTicketCode(InwardInventoryType type, DateTime currentTime)
