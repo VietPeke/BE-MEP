@@ -11,6 +11,9 @@ using MEP_Management_System.Hubs;
 using MEP_Management_System.Models;
 using Microsoft.AspNetCore.SignalR;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
+using Npgsql;
+using NpgsqlTypes;
 
 namespace MEP_Management_System.Services.InventoryServices;
 
@@ -214,28 +217,9 @@ public class InwardInventoryServiceImpl : IInwardInventoryService
         if (currentUserId == null)
             throw new UnauthorizedAccessException("Không xác định được định danh người dùng từ Token.");
 
-        // ============================================================
-        // FIX: Uu tien DefaultBranchId tu users table
-        // Neu khong co thi moi fallback sang logic cu
-        // ============================================================
-        var userEntity = await _context.Users.AsNoTracking().FirstOrDefaultAsync(u => u.UserId == currentUserId.Value);
-        Guid? resolvedBranchId = null;
-
-        // Uu tien 1: DefaultBranchId tu user
-        if (userEntity?.DefaultBranchId != null && userEntity.DefaultBranchId != Guid.Empty)
-            resolvedBranchId = userEntity.DefaultBranchId;
-        // Uu tien 2: branchId tu query param (Owner/Admin)
-        else if (IsOwner(user) && branchIdOverride.HasValue)
+        var resolvedBranchId = _currentBranch.GetBranchId();
+        if (!resolvedBranchId.HasValue && IsOwner(user) && branchIdOverride.HasValue)
             resolvedBranchId = branchIdOverride.Value;
-        // Uu tien 3: BranchId tu JWT token
-        else if (_currentBranch.GetBranchId().HasValue)
-            resolvedBranchId = _currentBranch.GetBranchId();
-        // Uu tien 4: Lay chi nhanh active DUY NHAT trong he thong
-        else
-        {
-            var activeBranch = await _context.Branches.AsNoTracking().Where(b => b.IsActive == 1).FirstOrDefaultAsync();
-            resolvedBranchId = activeBranch?.BranchId;
-        }
 
         if (resolvedBranchId == null)
             throw new BusinessException("Không tìm thấy chi nhánh hợp lệ.");
@@ -701,69 +685,55 @@ public class InwardInventoryServiceImpl : IInwardInventoryService
             if (stockTicket.StockTicketItems == null || !stockTicket.StockTicketItems.Any())
                 throw new BusinessException("Cannot confirm ticket without items", "Phiếu không có sản phẩm nào. Vui lòng thêm sản phẩm trước khi xác nhận.");
 
-            foreach (var item in stockTicket.StockTicketItems)
+            var items = stockTicket.StockTicketItems.ToList();
+            var updates = items.Select(item =>
             {
-                // Snapshot don gia nhap neu chua co (tuong thich nguoc voi phieu cu)
+                // Snapshot đơn giá nhập nếu chưa có (tương thích ngược với phiếu cũ).
                 var unitPrice = item.UnitPrice > 0 ? item.UnitPrice.Value : 0m;
                 if (unitPrice == 0)
                 {
-                    var bpForPrice = await _context.BranchProducts.FirstOrDefaultAsync(bp => bp.BranchProductId == item.BranchProductId);
-                    unitPrice = bpForPrice?.CostPrice ?? 0;
+                    unitPrice = item.BranchProduct?.CostPrice ?? 0;
                     item.UnitPrice = unitPrice;
                 }
 
-                // Atomic UPDATE: cong ton kho truc tiep trong DB, tranh xung dot
-                try
-                {
-                    // CUSTOMER_RETURN: khong tinh lai cost_price de tranh lam loang gia von binh quan
-                    if (stockTicket.TicketType == "CUSTOMER_RETURN")
-                    {
-                        await _context.Database.ExecuteSqlInterpolatedAsync($@"
-                            UPDATE branch_products
-                            SET actual_stock = actual_stock + {item.Discrepancy},
-                                available_stock = available_stock + {item.Discrepancy},
-                                is_active = CASE WHEN is_active = -1 THEN 1 ELSE is_active END
-                            WHERE branch_product_id = {item.BranchProductId}
-                        ");
-                    }
-                    else
-                    {
-                        await _context.Database.ExecuteSqlInterpolatedAsync($@"
-                            UPDATE branch_products
-                            SET actual_stock = actual_stock + {item.Discrepancy},
-                                available_stock = available_stock + {item.Discrepancy},
-                                is_active = CASE WHEN is_active = -1 THEN 1 ELSE is_active END,
-                                cost_price = CASE
-                                    WHEN (actual_stock + {item.Discrepancy}) > 0
-                                    THEN ROUND(((actual_stock * cost_price) + ({item.Discrepancy} * {unitPrice})) / (actual_stock + {item.Discrepancy}), 2)
-                                    ELSE {unitPrice}
-                                END
-                            WHERE branch_product_id = {item.BranchProductId}
-                        ");
-                    }
-                }
-                catch (Exception ex) when (ex is DbUpdateConcurrencyException || ex is DbUpdateException)
-                {
-                    await transaction.RollbackAsync();
-                    throw new BusinessException("Hệ thống đang xử lý một giao dịch kho khác cho sản phẩm này. Vui lòng thử lại sau giây lát.");
-                }
+                return (Item: item, UnitPrice: unitPrice);
+            }).ToList();
 
-                // Doc lai ton kho sau khi cap nhat de ghi nhan vao ticket item
-                var updatedBp = await _context.BranchProducts.FirstOrDefaultAsync(bp => bp.BranchProductId == item.BranchProductId);
-                if (updatedBp != null)
-                {
-                    item.ActualQuantity = updatedBp.ActualStock;
-                    item.SystemQuantity = updatedBp.ActualStock - item.Discrepancy;
+            var productIds = stockTicket.SupplierId.HasValue
+                ? items.Where(item => item.BranchProduct != null)
+                    .Select(item => item.BranchProduct!.ProductId)
+                    .Distinct()
+                    .ToList()
+                : new List<Guid>();
+            var productsById = productIds.Count == 0
+                ? new Dictionary<Guid, Product>()
+                : await _context.Products
+                    .Where(product => productIds.Contains(product.ProductId) && product.SupplierId == null)
+                    .ToDictionaryAsync(product => product.ProductId);
 
-                    if (stockTicket.SupplierId.HasValue)
-                    {
-                        var product = await _context.Products.FirstOrDefaultAsync(p => p.ProductId == updatedBp.ProductId);
-                        if (product != null && product.SupplierId == null)
-                            product.SupplierId = stockTicket.SupplierId;
-                    }
+            var connection = (NpgsqlConnection)_context.Database.GetDbConnection();
+            var dbTransaction = (NpgsqlTransaction)transaction.GetDbTransaction();
+            await using var batch = BuildInventoryUpdateBatch(connection, dbTransaction, stockTicket.TicketType!, updates);
+            await using var reader = await batch.ExecuteReaderAsync();
+
+            // Mỗi result set giữ đúng thứ tự dòng để ledger ghi lại tồn sau từng lần nhập.
+            for (var index = 0; index < updates.Count; index++)
+            {
+                var (item, unitPrice) = updates[index];
+                decimal? stockAfter = null;
+                decimal? averageCostAfter = null;
+                if (await reader.ReadAsync())
+                {
+                    stockAfter = reader.GetDecimal(0);
+                    averageCostAfter = reader.GetDecimal(1);
+                    item.ActualQuantity = stockAfter.Value;
+                    item.SystemQuantity = stockAfter.Value - item.Discrepancy;
+
+                    if (item.BranchProduct != null &&
+                        productsById.TryGetValue(item.BranchProduct.ProductId, out var product))
+                        product.SupplierId = stockTicket.SupplierId;
                 }
 
-                // Ghi inventory_ledger
                 var ledger = new InventoryLedger
                 {
                     LedgerId = Guid.NewGuid(),
@@ -776,11 +746,14 @@ public class InwardInventoryServiceImpl : IInwardInventoryService
                     QtyChange = item.Discrepancy,
                     UnitCostPrice = Math.Round(unitPrice, 4),
                     TotalCostValue = Math.Round(item.Discrepancy * unitPrice, 4),
-                    StockAfter = updatedBp?.ActualStock ?? 0,
-                    AvgCostAfter = Math.Round(updatedBp?.CostPrice ?? unitPrice, 4),
+                    StockAfter = stockAfter ?? 0,
+                    AvgCostAfter = Math.Round(averageCostAfter ?? unitPrice, 4),
                     CreatedAt = DateTime.UtcNow
                 };
                 _context.InventoryLedgers.Add(ledger);
+
+                if (index < updates.Count - 1 && !await reader.NextResultAsync())
+                    throw new InvalidOperationException("Không nhận được kết quả cập nhật tồn kho cho toàn bộ dòng phiếu.");
             }
 
             // Chuyen trang thai sang COMPLETED
@@ -819,6 +792,61 @@ public class InwardInventoryServiceImpl : IInwardInventoryService
             await transaction.RollbackAsync();
             throw new BusinessException("Lỗi hệ thống khi xác nhận phiếu nhập kho. Vui lòng thử lại sau.", ex.Message);
         }
+    }
+
+    internal static NpgsqlBatch BuildInventoryUpdateBatch(
+        NpgsqlConnection connection,
+        NpgsqlTransaction? transaction,
+        string ticketType,
+        IReadOnlyList<(StockTicketItem Item, decimal UnitPrice)> updates)
+    {
+        var updateSql = ticketType == "CUSTOMER_RETURN"
+            ? """
+              UPDATE branch_products
+              SET actual_stock = actual_stock + @discrepancy,
+                  available_stock = available_stock + @discrepancy,
+                  is_active = CASE WHEN is_active = -1 THEN 1 ELSE is_active END
+              WHERE branch_product_id = @branchProductId
+              RETURNING actual_stock, cost_price
+              """
+            : """
+              UPDATE branch_products
+              SET actual_stock = actual_stock + @discrepancy,
+                  available_stock = available_stock + @discrepancy,
+                  is_active = CASE WHEN is_active = -1 THEN 1 ELSE is_active END,
+                  cost_price = CASE
+                      WHEN (actual_stock + @discrepancy) > 0
+                      THEN ROUND(((actual_stock * cost_price) + (@discrepancy * @unitPrice)) / (actual_stock + @discrepancy), 2)
+                      ELSE @unitPrice
+                  END
+              WHERE branch_product_id = @branchProductId
+              RETURNING actual_stock, cost_price
+              """;
+        var batch = new NpgsqlBatch(connection, transaction);
+
+        foreach (var update in updates)
+        {
+            var command = new NpgsqlBatchCommand(updateSql);
+            command.Parameters.Add(new NpgsqlParameter("discrepancy", NpgsqlDbType.Numeric)
+            {
+                Value = update.Item.Discrepancy
+            });
+            command.Parameters.Add(new NpgsqlParameter("branchProductId", NpgsqlDbType.Uuid)
+            {
+                Value = update.Item.BranchProductId
+            });
+            if (ticketType != "CUSTOMER_RETURN")
+            {
+                command.Parameters.Add(new NpgsqlParameter("unitPrice", NpgsqlDbType.Numeric)
+                {
+                    Value = update.UnitPrice
+                });
+            }
+
+            batch.BatchCommands.Add(command);
+        }
+
+        return batch;
     }
 
     public async Task<ApiResponse<object>> CancelInwardInventoryAsync(ClaimsPrincipal user, Guid id, CancelTicketDto dto, Guid? branchId)
