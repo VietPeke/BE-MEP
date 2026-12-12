@@ -4,6 +4,26 @@ using System.ComponentModel.DataAnnotations;
 
 namespace MEP_Management_System.DTOs.InventoryDTOs
 {
+    public class ProductCodesLookupRequestDto
+    {
+        [Required]
+        [MaxLength(6000)]
+        public List<string> ProductCodes { get; set; } = new();
+    }
+
+    public class ProductLookupDto
+    {
+        public Guid? BranchProductId { get; set; }
+        public Guid ProductId { get; set; }
+        public string ProductCode { get; set; } = "";
+        public string ProductName { get; set; } = "";
+        public string UnitName { get; set; } = "";
+        public decimal CostPrice { get; set; }
+        public decimal ActualStock { get; set; }
+        public decimal AvailableStock { get; set; }
+        public decimal WarrantyQuantity { get; set; }
+    }
+
     #region Product DTOs
     public class ProductUpsertDto
     {

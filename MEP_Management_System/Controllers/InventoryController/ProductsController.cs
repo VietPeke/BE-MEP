@@ -34,6 +34,14 @@ namespace MEP_Management_System.Controllers.InventoryController
             return Ok(result);
         }
 
+        [HttpPost("lookup-by-codes")]
+        public async Task<IActionResult> LookupProductsByCodes([FromBody] ProductCodesLookupRequestDto request)
+        {
+            var result = await _productService.LookupProductsByCodesAsync(
+                User, GetCurrentBranchId(), request.ProductCodes);
+            return Ok(result);
+        }
+
         [HttpGet]
         public async Task<IActionResult> GetProducts([FromQuery] DTOs.InventoryDTOs.ProductParameters @params)
         {

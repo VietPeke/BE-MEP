@@ -12,6 +12,7 @@ namespace MEP_Management_System.Services.InventoryServices;
 public interface IProductService
 {
     Task<ApiResponse<object>> GetProductsLookupAsync(ClaimsPrincipal user, Guid? branchId, int pageNumber, int pageSize, string? searchTerm);
+    Task<ApiResponse<List<ProductLookupDto>>> LookupProductsByCodesAsync(ClaimsPrincipal user, Guid? branchId, List<string> productCodes);
     Task<ApiResponse<PaginatedResponse<ProductUpsertDto>>> GetProductsAsync(ClaimsPrincipal user, ProductParameters @params, Guid? branchId);
     Task<ApiResponse<object>> SearchProductsAsync(ClaimsPrincipal user, string term, int limit, Guid? branchId);
     Task<ApiResponse<object>> SuggestNewProductAsync(ClaimsPrincipal user, string term, Guid? branchId);

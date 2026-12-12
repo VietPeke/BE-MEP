@@ -77,6 +77,74 @@ public class ProductServiceImpl : IProductService
         return new ApiResponse<object> { Success = true, Message = "Danh sach san pham.", Data = new { items } };
     }
 
+    public async Task<ApiResponse<List<ProductLookupDto>>> LookupProductsByCodesAsync(
+        ClaimsPrincipal user, Guid? branchId, List<string> productCodes)
+    {
+        if (productCodes.Count > 6000)
+            throw new BusinessException("Too many product codes", "Product code lookup supports up to 6000 codes.");
+
+        if (branchId == null)
+            return new ApiResponse<List<ProductLookupDto>>
+            {
+                Success = true,
+                Message = "Chua duoc gan chi nhanh.",
+                Data = new List<ProductLookupDto>()
+            };
+
+        var trimmedCodes = productCodes
+            .Where(code => !string.IsNullOrWhiteSpace(code))
+            .Select(code => code.Trim())
+            .ToList();
+        if (trimmedCodes.Any(code => code.Length > 50))
+            throw new BusinessException("Invalid product code", "Product codes must contain at most 50 characters.");
+
+        var normalizedCodes = trimmedCodes
+            .Select(code => code.ToUpperInvariant())
+            .Distinct()
+            .ToList();
+
+        var items = new List<ProductLookupDto>();
+        if (normalizedCodes.Count > 0)
+        {
+            var branchProducts = _context.BranchProducts
+                .AsNoTracking()
+                .Where(bp => bp.BranchId == branchId && bp.IsActive != -1);
+            items = await _context.Products
+                .AsNoTracking()
+                .Where(product =>
+                    (product.BranchId == null || product.BranchId == branchId) &&
+                    (product.Status == null || product.Status != -1) &&
+                    normalizedCodes.Contains(product.ProductCode.Trim().ToUpper()))
+                .GroupJoin(
+                    branchProducts,
+                    product => product.ProductId,
+                    branchProduct => branchProduct.ProductId,
+                    (product, matches) => new { product, matches })
+                .SelectMany(
+                    entry => entry.matches.DefaultIfEmpty(),
+                    (entry, branchProduct) => new ProductLookupDto
+                    {
+                        BranchProductId = branchProduct == null ? null : branchProduct.BranchProductId,
+                        ProductId = entry.product.ProductId,
+                        ProductCode = entry.product.ProductCode,
+                        ProductName = entry.product.ProductName,
+                        UnitName = entry.product.BaseUnit,
+                        CostPrice = branchProduct == null ? 0 : branchProduct.CostPrice,
+                        ActualStock = branchProduct == null ? 0 : branchProduct.ActualStock,
+                        AvailableStock = branchProduct == null ? 0 : branchProduct.AvailableStock,
+                        WarrantyQuantity = branchProduct == null ? 0 : branchProduct.WarrantyQuantity
+                    })
+                .ToListAsync();
+        }
+
+        return new ApiResponse<List<ProductLookupDto>>
+        {
+            Success = true,
+            Message = "Danh sach san pham theo ma.",
+            Data = items
+        };
+    }
+
     public async Task<ApiResponse<PaginatedResponse<ProductUpsertDto>>> GetProductsAsync(ClaimsPrincipal user, ProductParameters @params, Guid? branchId)
     {
         if (branchId == null)
