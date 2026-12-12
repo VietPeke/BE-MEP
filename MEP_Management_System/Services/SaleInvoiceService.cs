@@ -308,6 +308,9 @@ public class SaleInvoiceService : ISaleInvoiceService
                 unitPrice = convUnit.Price;
         }
 
+        if (unitPrice <= 0)
+            return BadRequest(ApiErrorResponse.Create("MSG-63", "Giá bán phải lớn hơn 0."));
+
         // Tính actual quantity (đã quy đổi về BaseUnit)
         var actualQuantity = Math.Round(request.Quantity * convertValue, 2);
 
@@ -393,7 +396,7 @@ public class SaleInvoiceService : ISaleInvoiceService
     {
         var products = await _context.BranchProducts
             .Include(b => b.Product).ThenInclude(p => p.ProductConversionUnits)
-            .Where(b => b.BranchId == branchId && b.IsActive == 1 &&
+            .Where(b => b.BranchId == branchId && b.IsActive == 1 && b.SellPrice > 0 &&
                 (request.Keyword == null || b.Product.ProductName.Contains(request.Keyword) || (b.Product.ProductCode != null && b.Product.ProductCode.Contains(request.Keyword))))
             .Take(20)
             .ToListAsync();
@@ -453,6 +456,8 @@ public class SaleInvoiceService : ISaleInvoiceService
         if (invoice == null) return NotFound(ApiErrorResponse.Create("MSG-01", "Invoice not found"));
         if (invoice.Status != "Draft") return BadRequest(ApiErrorResponse.Create("MSG-78", "Invoice already finalized"));
         if (!invoice.InvoiceItems.Any()) return BadRequest(ApiErrorResponse.Create("MSG-61", "Invoice must have at least 1 item"));
+        if (invoice.InvoiceItems.Any(item => item.SellPrice <= 0))
+            return BadRequest(ApiErrorResponse.Create("MSG-63", "Giá bán phải lớn hơn 0."));
 
         // Tính tier discount TRƯỚC validation
         var subTotal = invoice.InvoiceItems.Sum(ii => ii.Quantity * ii.SellPrice);

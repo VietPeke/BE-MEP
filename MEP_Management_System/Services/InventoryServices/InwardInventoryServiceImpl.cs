@@ -805,7 +805,7 @@ public class InwardInventoryServiceImpl : IInwardInventoryService
               UPDATE branch_products
               SET actual_stock = actual_stock + @discrepancy,
                   available_stock = available_stock + @discrepancy,
-                  is_active = CASE WHEN is_active = -1 THEN 1 ELSE is_active END
+                  is_active = CASE WHEN is_active = -1 THEN 0 ELSE is_active END
               WHERE branch_product_id = @branchProductId
               RETURNING actual_stock, cost_price
               """
@@ -813,7 +813,7 @@ public class InwardInventoryServiceImpl : IInwardInventoryService
               UPDATE branch_products
               SET actual_stock = actual_stock + @discrepancy,
                   available_stock = available_stock + @discrepancy,
-                  is_active = CASE WHEN is_active = -1 THEN 1 ELSE is_active END,
+                  is_active = CASE WHEN is_active = -1 THEN 0 ELSE is_active END,
                   cost_price = CASE
                       WHEN (actual_stock + @discrepancy) > 0
                       THEN ROUND(((actual_stock * cost_price) + (@discrepancy * @unitPrice)) / (actual_stock + @discrepancy), 2)

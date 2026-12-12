@@ -161,7 +161,7 @@ namespace MEP_Management_System.Services
                     .ThenInclude(p => p.ProductConversionUnits)
                 .Include(b => b.Product)
                     .ThenInclude(p => p.MediaResources)
-                .Where(b => b.BranchId == branchId && b.ProductId == productId && b.IsActive == 1)
+                .Where(b => b.BranchId == branchId && b.ProductId == productId && b.IsActive == 1 && b.SellPrice > 0)
                 .FirstOrDefaultAsync();
 
             if (bp == null) return null;
