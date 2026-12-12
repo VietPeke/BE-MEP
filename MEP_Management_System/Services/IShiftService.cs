@@ -58,7 +58,7 @@ public class ShiftService : IShiftService
 
             if (branchOpenShift != null)
             {
-                if ((DateTime.UtcNow - branchOpenShift.StartedAt).TotalHours > 24)
+                if (branchOpenShift.StartedAt.AddHours(7).Date < DateTime.UtcNow.AddHours(7).Date)
                 {
                     var completedInvoices = await _context.Invoices
                         .Where(i => i.ShiftId == branchOpenShift.ShiftId && i.Status == "Completed")
@@ -82,14 +82,14 @@ public class ShiftService : IShiftService
                     branchOpenShift.ExpectedCash = branchOpenShift.OpeningBalance + allPayments.Sum(p => p.Amount) - cashRefundAmount;
                     branchOpenShift.ActualCash = branchOpenShift.ExpectedCash;
                     branchOpenShift.Variance = 0;
-                    branchOpenShift.Note = "Hệ thống tự động chốt ca do đã mở quá 24h";
+                    branchOpenShift.Note = "Hệ thống tự động chốt ca khi sang ngày mới";
                     branchOpenShift.EndedAt = DateTime.UtcNow;
                     branchOpenShift.Status = "CLOSED";
                     branchOpenShift.ClosedByUserId = userId;
 
                     await _context.SaveChangesAsync();
                     LogAction(userId, "TU_DONG_CHOT_CA", "shifts", "Shift", branchOpenShift.ShiftId,
-                        $"Tự động chốt ca {branchOpenShift.ShiftCode} (quá 24h) | Người mở: {branchOpenShift.User?.FullName ?? branchOpenShift.UserId.ToString()} | Người kích hoạt: {userName ?? userId.ToString()}");
+                        $"Tự động chốt ca {branchOpenShift.ShiftCode} (sang ngày mới) | Người mở: {branchOpenShift.User?.FullName ?? branchOpenShift.UserId.ToString()} | Người kích hoạt: {userName ?? userId.ToString()}");
 
                     _ = _notifications.NotifyBranchShiftClosed(branchId, branchOpenShift.ShiftId.ToString(), new
                     {
