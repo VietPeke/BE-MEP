@@ -341,6 +341,56 @@ public class InwardInventoryServiceImpl : IInwardInventoryService
                 .GroupBy(product => product.ProductCode)
                 .ToDictionary(group => group.Key, group => group.First(), StringComparer.Ordinal);
 
+            var deletedProductsToRename = new Dictionary<Guid, Product>();
+            foreach (var item in dto.Items)
+            {
+                var itemId = item.Id;
+                var isGuid = Guid.TryParse(itemId, out var parsedId);
+                if (string.IsNullOrWhiteSpace(itemId) && !string.IsNullOrWhiteSpace(item.ProductCode))
+                {
+                    itemId = item.ProductCode;
+                    isGuid = Guid.TryParse(itemId, out parsedId);
+                }
+
+                var hasBranchProduct = isGuid
+                    ? branchProductsById.ContainsKey(parsedId) || branchProductsByProductId.ContainsKey(parsedId)
+                    : !string.IsNullOrWhiteSpace(itemId) && branchProductsByCode.ContainsKey(itemId);
+                if (hasBranchProduct)
+                    continue;
+
+                Product? product = null;
+                if (!string.IsNullOrWhiteSpace(itemId))
+                {
+                    if (isGuid)
+                        productsById.TryGetValue(parsedId, out product);
+                    else
+                        productsByCode.TryGetValue(itemId, out product);
+                }
+                if (product != null)
+                    continue;
+
+                var newProductCode = item.NewProduct?.ProductCode;
+                if (string.IsNullOrWhiteSpace(newProductCode) &&
+                    !string.IsNullOrWhiteSpace(item.ProductCode) &&
+                    !string.IsNullOrWhiteSpace(item.ProductName))
+                    newProductCode = item.ProductCode;
+
+                if (!string.IsNullOrWhiteSpace(newProductCode) &&
+                    productsByCode.TryGetValue(newProductCode, out var deletedProduct) &&
+                    deletedProduct.Status == -1)
+                    deletedProductsToRename.TryAdd(deletedProduct.ProductId, deletedProduct);
+            }
+
+            foreach (var deletedProduct in deletedProductsToRename.Values)
+            {
+                var previousCode = deletedProduct.ProductCode;
+                deletedProduct.ProductCode = $"_DEL_{Guid.NewGuid():N}"[..20];
+                productsByCode.Remove(previousCode);
+                productsByCode[deletedProduct.ProductCode] = deletedProduct;
+            }
+            if (deletedProductsToRename.Count > 0)
+                await _context.SaveChangesAsync();
+
             foreach (var item in dto.Items)
             {
                 Guid parsedId;
@@ -391,7 +441,6 @@ public class InwardInventoryServiceImpl : IInwardInventoryService
                             if (existing.Status == -1)
                             {
                                 existing.ProductCode = $"_DEL_{Guid.NewGuid():N}"[..20];
-                                await _context.SaveChangesAsync();
                                 productsByCode.Remove(newCode);
                                 productsByCode[existing.ProductCode] = existing;
                             }
@@ -432,7 +481,6 @@ public class InwardInventoryServiceImpl : IInwardInventoryService
                             if (existing.Status == -1)
                             {
                                 existing.ProductCode = $"_DEL_{Guid.NewGuid():N}"[..20];
-                                await _context.SaveChangesAsync();
                                 productsByCode.Remove(newCode);
                                 productsByCode[existing.ProductCode] = existing;
                             }
@@ -479,7 +527,6 @@ public class InwardInventoryServiceImpl : IInwardInventoryService
                         IsActive = -1, // An khoi danh sach SP cho den khi xac nhan nhap kho
                         DirectSale = 0
                     };
-                    _context.BranchProducts.Add(branchProduct);
                     _context.BranchProducts.Add(branchProduct);
                     branchProductsById[branchProduct.BranchProductId] = branchProduct;
                     branchProductsByProductId[branchProduct.ProductId] = branchProduct;
