@@ -605,6 +605,13 @@ using (var scope = app.Services.CreateScope())
     }
 }
 
+using (var scope = app.Services.CreateScope())
+{
+    var context = scope.ServiceProvider.GetRequiredService<MEPDatabaseContext>();
+    var deactivatedCount = await ProductStatusMaintenance.DeactivateUnpricedProductsAsync(context);
+    Console.WriteLine($"[Startup] Disabled {deactivatedCount} active products without a positive sale price");
+}
+
 app.Run();
 
 public class UtcDateTimeConverter : System.Text.Json.Serialization.JsonConverter<DateTime>

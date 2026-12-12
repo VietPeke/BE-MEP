@@ -713,6 +713,9 @@ public class ProductServiceImpl : IProductService
         if (bp == null)
             throw new KeyNotFoundException($"No product with ID {id} belongs to this branch");
 
+        if (isActive && bp.SellPrice <= 0)
+            throw new BusinessException("Validation failed", "A positive sale price is required before activating this product");
+
         short statusVal = isActive ? (short)1 : (short)0;
         bp.IsActive = statusVal;
 
@@ -761,6 +764,9 @@ public class ProductServiceImpl : IProductService
 
         if (!bps.Any())
             throw new KeyNotFoundException("None of the provided ids belong to the current branch");
+
+        if (request.IsActive && bps.Any(bp => bp.SellPrice <= 0))
+            throw new BusinessException("Validation failed", "A positive sale price is required before activating products");
 
         var updatedIds = new List<Guid>();
         var notFoundIds = request.Ids.Except(bps.Select(b => b.ProductId)).ToList();

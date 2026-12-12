@@ -145,6 +145,7 @@ public class PaymentService : IPaymentService
 
         var qrImages = new Dictionary<Guid, string>();
         var transContents = new Dictionary<Guid, string>();
+        var createdPayments = new List<Payment>();
         var invoiceCode = invoice.InvoiceCode ?? invoiceId.ToString()[..8];
 
         foreach (var line in lines)
@@ -181,6 +182,7 @@ public class PaymentService : IPaymentService
                 transContents[p.PaymentId] = transactionContent;
             }
 
+            createdPayments.Add(p);
             _context.Payments.Add(p);
         }
 
@@ -188,8 +190,7 @@ public class PaymentService : IPaymentService
             $"Thanh toán kết hợp cho hóa đơn {invoice.InvoiceCode}, tổng {request.Amount:N0} VND");
         await _context.SaveChangesAsync();
 
-        var allPayments = await _context.Payments.Where(p => p.InvoiceId == invoiceId).ToListAsync();
-        var paymentDtos = allPayments.Select(p =>
+        var paymentDtos = createdPayments.Select(p =>
         {
             var dto = _mapper.Map<PaymentDto>(p);
             if (qrImages.ContainsKey(p.PaymentId))
@@ -200,7 +201,7 @@ public class PaymentService : IPaymentService
             return dto;
         }).ToList();
 
-        return paymentDtos.First();
+        return paymentDtos.FirstOrDefault(p => p.Method == PaymentMethod.Transfer) ?? paymentDtos.First();
     }
 
     public async Task<QrCodeResultDto> GetQRCodeAsync(Guid paymentId)
