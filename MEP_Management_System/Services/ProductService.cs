@@ -135,7 +135,7 @@ namespace MEP_Management_System.Services
                     Name = c.UnitName,
                     Rate = c.ConvertValue,
                     ConvertValue = c.ConvertValue,
-                    ConvertFrom = bp.Product.BaseUnit,
+                    ConvertFrom = c.ConvertFrom ?? bp.Product.BaseUnit,
                     Price = c.Price,
                     DirectSale = c.DirectSale == 1
                 }).ToList(),

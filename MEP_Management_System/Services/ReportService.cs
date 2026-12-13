@@ -1206,6 +1206,79 @@ public class ReportService : IReportService
     }
 
     /// <summary>
+    /// Lịch sử bán của một sản phẩm: mỗi dòng = 1 dòng hóa đơn Completed (kèm SL, giá bán, giá vốn snapshot).
+    /// </summary>
+    public async Task<ProductSalesHistoryDto> GetProductSalesHistoryAsync(Guid productId, DateTime? fromDate, DateTime? toDate, ClaimsPrincipal currentUser)
+    {
+        var branchId = await ResolveBranchIdAsync(currentUser);
+        if (branchId == null)
+            throw new UnauthorizedAccessException("Không xác định được chi nhánh từ user hiện tại.");
+
+        var product = await _context.Products.AsNoTracking()
+            .FirstOrDefaultAsync(p => p.ProductId == productId);
+        if (product == null)
+            throw new KeyNotFoundException($"Không tìm thấy sản phẩm {productId}");
+
+        var query = _context.InvoiceItems
+            .AsNoTracking()
+            .Include(ii => ii.Invoice)
+                .ThenInclude(inv => inv!.Order)
+                .ThenInclude(o => o!.Customer)
+            .Include(ii => ii.Invoice)
+                .ThenInclude(inv => inv!.User)
+            .Include(ii => ii.BranchProduct)
+            .Where(ii => ii.Invoice != null
+                && ii.BranchProduct != null
+                && ii.BranchProduct.ProductId == productId
+                && ii.Invoice.Order != null
+                && ii.Invoice.Order.BranchId == branchId.Value
+                && (ii.Invoice.Status == "Completed" || ii.Invoice.Status == "COMPLETED"));
+
+        if (fromDate.HasValue)
+        {
+            var from = fromDate.Value.Date;
+            query = query.Where(ii => ii.Invoice!.CreatedAt >= from);
+        }
+        if (toDate.HasValue)
+        {
+            var to = toDate.Value.Date.AddDays(1).AddTicks(-1);
+            query = query.Where(ii => ii.Invoice!.CreatedAt <= to);
+        }
+
+        var rows = await query
+            .OrderByDescending(ii => ii.Invoice!.CreatedAt)
+            .Take(500)
+            .Select(ii => new ProductSalesHistoryItemDto
+            {
+                InvoiceId = ii.InvoiceId,
+                InvoiceCode = ii.Invoice!.InvoiceCode,
+                SoldAt = ii.Invoice!.CreatedAt,
+                CustomerName = ii.Invoice.Order!.Customer != null ? ii.Invoice.Order.Customer.CustomerName : null,
+                SoldBy = ii.Invoice.User != null ? ii.Invoice.User.FullName : null,
+                Quantity = ii.Quantity,
+                Unit = ii.SelectedUnit ?? ii.UnitName,
+                ConvertValue = ii.ConvertValue,
+                SellPrice = ii.SellPrice,
+                LineTotal = ii.Quantity * ii.SellPrice,
+                CostPrice = ii.CostPrice,
+                LineCost = ii.Quantity * (ii.ConvertValue ?? 1m) * ii.CostPrice
+            })
+            .ToListAsync();
+
+        return new ProductSalesHistoryDto
+        {
+            ProductId = productId,
+            ProductName = product.ProductName ?? "",
+            FromDate = fromDate,
+            ToDate = toDate,
+            Items = rows,
+            TotalQuantity = rows.Sum(r => r.Quantity * (r.ConvertValue ?? 1m)),
+            TotalRevenue = rows.Sum(r => r.LineTotal),
+            TotalCost = rows.Sum(r => r.LineCost)
+        };
+    }
+
+    /// <summary>
     /// Lấy trang chi tiết nhà cung cấp - tổng hợp công nợ, mua hàng, thanh toán
     /// </summary>
     public async Task<SupplierDetailReportDto> GetSupplierDetailReportAsync(SupplierDetailRequestDto request, ClaimsPrincipal currentUser)

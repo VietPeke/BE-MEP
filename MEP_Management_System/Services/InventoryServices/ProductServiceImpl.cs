@@ -492,6 +492,7 @@ public class ProductServiceImpl : IProductService
                         ProductId = product.ProductId,
                         UnitName = unit.Name,
                         ConvertValue = unit.Rate > 0 ? unit.Rate : unit.ConvertValue,
+                        ConvertFrom = string.IsNullOrWhiteSpace(unit.ConvertFrom) || unit.ConvertFrom == product.BaseUnit ? null : unit.ConvertFrom,
                         Price = unit.Price,
                         DirectSale = (short?)(unit.DirectSale ? 1 : 0),
                         Product = null!
@@ -669,6 +670,7 @@ public class ProductServiceImpl : IProductService
                         ProductId = id,
                         UnitName = unit.Name,
                         ConvertValue = unit.Rate > 0 ? unit.Rate : unit.ConvertValue,
+                        ConvertFrom = string.IsNullOrWhiteSpace(unit.ConvertFrom) || unit.ConvertFrom == bp.Product.BaseUnit ? null : unit.ConvertFrom,
                         Price = unit.Price,
                         DirectSale = (short?)(unit.DirectSale ? 1 : 0),
                         Product = null!
@@ -1508,7 +1510,7 @@ public class ProductServiceImpl : IProductService
             SalesChannelLinked = p.SalesChannelLinked == 1,
             IsActive = bp.IsActive == 1,
             Attributes = p.ProductAttributes.Select(a => new ProductAttributeDto { Id = a.AttributeId, Name = a.AttributeName ?? "", Value = a.AttributeValue ?? "" }).ToList(),
-            ConversionUnits = p.ProductConversionUnits.Select(c => new ProductConversionUnitDto { Id = c.ConversionId, Name = c.UnitName, Rate = c.ConvertValue, ConvertValue = c.ConvertValue, ConvertFrom = p.BaseUnit, Price = c.Price, DirectSale = c.DirectSale == 1 }).ToList(),
+            ConversionUnits = p.ProductConversionUnits.Select(c => new ProductConversionUnitDto { Id = c.ConversionId, Name = c.UnitName, Rate = c.ConvertValue, ConvertValue = c.ConvertValue, ConvertFrom = c.ConvertFrom ?? p.BaseUnit, Price = c.Price, DirectSale = c.DirectSale == 1 }).ToList(),
             Status = stockStatus,
             StatusTone = statusTone,
             ProductStatus = productStatus,

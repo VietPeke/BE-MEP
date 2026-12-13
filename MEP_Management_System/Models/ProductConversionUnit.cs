@@ -13,6 +13,9 @@ public partial class ProductConversionUnit
 
     public decimal ConvertValue { get; set; }
 
+    /// <summary>Đơn vị cha mà UnitName quy đổi tới (null = đơn vị cơ bản). ConvertValue vẫn là hệ số quy đổi về đơn vị cơ bản.</summary>
+    public string? ConvertFrom { get; set; }
+
     public decimal Price { get; set; }
 
     public short? DirectSale { get; set; }

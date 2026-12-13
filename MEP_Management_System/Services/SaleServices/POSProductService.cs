@@ -40,6 +40,7 @@ public class POSProductService : IPOSProductService
                     ConversionId = u.ConversionId,
                     UnitName = u.UnitName,
                     ConvertValue = u.ConvertValue,
+                    ConvertFrom = u.ConvertFrom ?? b.Product?.BaseUnit,
                     Price = u.Price,
                     DirectSale = u.DirectSale == 1
                 }).ToList() ?? new List<ConversionUnitDto>()

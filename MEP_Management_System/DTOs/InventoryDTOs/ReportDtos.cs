@@ -201,6 +201,37 @@ public class ProductProfitItemDto
 }
 
 /// <summary>
+/// Lịch sử bán của một sản phẩm (drill-down từ báo cáo lợi nhuận)
+/// </summary>
+public class ProductSalesHistoryDto
+{
+    public Guid ProductId { get; set; }
+    public string ProductName { get; set; } = null!;
+    public DateTime? FromDate { get; set; }
+    public DateTime? ToDate { get; set; }
+    public List<ProductSalesHistoryItemDto> Items { get; set; } = new();
+    public decimal TotalQuantity { get; set; }
+    public decimal TotalRevenue { get; set; }
+    public decimal TotalCost { get; set; }
+}
+
+public class ProductSalesHistoryItemDto
+{
+    public Guid InvoiceId { get; set; }
+    public string? InvoiceCode { get; set; }
+    public DateTime? SoldAt { get; set; }
+    public string? CustomerName { get; set; }
+    public string? SoldBy { get; set; }
+    public decimal Quantity { get; set; } // SL theo đơn vị đã bán
+    public string? Unit { get; set; } // đơn vị đã bán (SelectedUnit / UnitName)
+    public decimal? ConvertValue { get; set; }
+    public decimal SellPrice { get; set; } // giá bán / 1 đơn vị
+    public decimal LineTotal { get; set; } // thành tiền = Quantity * SellPrice
+    public decimal CostPrice { get; set; } // giá vốn / đơn vị cơ bản (snapshot)
+    public decimal LineCost { get; set; } // chi phí vốn dòng = Quantity * ConvertValue * CostPrice
+}
+
+/// <summary>
 /// Trang chi tiết nhà cung cấp - Tổng hợp
 /// </summary>
 public class SupplierDetailReportDto

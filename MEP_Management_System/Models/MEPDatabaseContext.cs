@@ -985,6 +985,9 @@ public virtual DbSet<SupplierPayment> SupplierPayments { get; set; }
             entity.Property(e => e.UnitName)
                 .HasMaxLength(20)
                 .HasColumnName("unit_name");
+            entity.Property(e => e.ConvertFrom)
+                .HasMaxLength(20)
+                .HasColumnName("convert_from");
 
             entity.HasOne(d => d.Product).WithMany(p => p.ProductConversionUnits)
                 .HasForeignKey(d => d.ProductId)

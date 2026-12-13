@@ -22,6 +22,8 @@ public interface IReportService
 
     Task<ProductProfitReportDto> GetProductProfitReportAsync(ProductProfitReportRequestDto request, ClaimsPrincipal currentUser);
 
+    Task<ProductSalesHistoryDto> GetProductSalesHistoryAsync(Guid productId, DateTime? fromDate, DateTime? toDate, ClaimsPrincipal currentUser);
+
     Task<SupplierDetailReportDto> GetSupplierDetailReportAsync(SupplierDetailRequestDto request, ClaimsPrincipal currentUser);
 
     Task<StockLedgerDto> GetStockLedgerAsync(Guid branchProductId, StockLedgerRequestDto request, ClaimsPrincipal currentUser);

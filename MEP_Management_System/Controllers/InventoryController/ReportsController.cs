@@ -97,6 +97,21 @@ public class ReportsController : ControllerBase
     }
 
     /// <summary>
+    /// Lịch sử bán của một sản phẩm (drill-down từ báo cáo lợi nhuận).
+    /// </summary>
+    [HttpGet("product-sales-history/{productId:guid}")]
+    public async Task<IActionResult> GetProductSalesHistory(Guid productId, [FromQuery] DateTime? fromDate, [FromQuery] DateTime? toDate)
+    {
+        var result = await _reportService.GetProductSalesHistoryAsync(productId, fromDate, toDate, User);
+        return Ok(new ApiResponse<ProductSalesHistoryDto>
+        {
+            Success = true,
+            Message = "Lấy lịch sử bán của sản phẩm thành công.",
+            Data = result
+        });
+    }
+
+    /// <summary>
     /// Trang chi tiết nhà cung cấp - tổng hợp công nợ, mua hàng, thanh toán.
     /// </summary>
     [HttpPost("supplier-detail")]
