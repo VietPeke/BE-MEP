@@ -70,37 +70,8 @@ public class PaymentService : IPaymentService
             PaymentMethod.Cash => await CreateCashPaymentAsync(invoiceId, invoice, request, userId, branchId),
             PaymentMethod.Transfer => await CreateTransferPaymentAsync(invoiceId, invoice, request, userId, branchId),
             PaymentMethod.Combined => await CreateCombinedPaymentAsync(invoiceId, invoice, request, userId, branchId),
-            PaymentMethod.Debt => await CreateDebtPaymentAsync(invoiceId, invoice, request, userId, branchId),
             _ => throw new BusinessException("Invalid payment method")
         };
-    }
-
-    /// <summary>
-    /// Bán chịu: tạo dòng ghi nhận số tiền khách nợ (Method=Debt).
-    /// Không trừ tiền đã thu — công nợ khách tính = hóa đơn - tiền thật đã trả.
-    /// </summary>
-    private async Task<PaymentDto> CreateDebtPaymentAsync(Guid invoiceId, Invoice invoice, CreatePaymentRequest request, Guid userId, Guid branchId)
-    {
-        if (invoice.Order.CustomerId == null)
-            throw new BusinessException("Bán chịu yêu cầu phải chọn khách hàng.");
-
-        var payment = new Payment
-        {
-            PaymentId = Guid.NewGuid(),
-            InvoiceId = invoiceId,
-            CustomerId = invoice.Order.CustomerId,
-            Method = PaymentMethod.Debt,
-            Amount = request.Amount,
-            Status = "Confirmed",
-            PaidAt = DateTime.UtcNow,
-            CreatedAt = DateTime.UtcNow,
-            BranchId = branchId
-        };
-        _context.Payments.Add(payment);
-        LogAction(payment.PaymentId, userId, "RECORD_PAYMENT", "payments", "Payment",
-            $"Ghi nhận bán chịu {payment.Amount:N0} VND cho hóa đơn {invoice.InvoiceCode}");
-        await _context.SaveChangesAsync();
-        return _mapper.Map<PaymentDto>(payment);
     }
 
     private async Task<PaymentDto> CreateCashPaymentAsync(Guid invoiceId, Invoice invoice, CreatePaymentRequest request, Guid userId, Guid branchId)
