@@ -474,10 +474,15 @@ public class SaleInvoiceService : ISaleInvoiceService
         }
 
         var totalPaid = invoice.Payments
-            .Where(p => p.Status == "Confirmed")
+            .Where(p => p.Status == "Confirmed" && p.Method != "Debt")
             .Sum(p => p.Amount);
 
-        if (totalPaid < totalAmount)
+        // Bán chịu được phép bù phần còn thiếu (khách nợ shop, chưa thu tiền mặt)
+        var debtRecorded = invoice.Payments
+            .Where(p => p.Status == "Confirmed" && p.Method == "Debt")
+            .Sum(p => p.Amount);
+
+        if (totalPaid + debtRecorded < totalAmount)
         {
             return BadRequest(ApiErrorResponse.Create("MSG-82", $"Thanh toán chưa đủ. Cần thanh toán {totalAmount:N0} VNĐ, nhưng mới nhận {totalPaid:N0} VNĐ."));
         }
