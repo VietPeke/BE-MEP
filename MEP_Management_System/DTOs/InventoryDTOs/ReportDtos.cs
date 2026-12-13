@@ -77,6 +77,8 @@ public class StockMovementItemDto
     public string CategoryName { get; set; } = null!;
     public string BaseUnit { get; set; } = null!;
     public bool IsDeleted { get; set; }
+    /// <summary>Đang mở bán tại chi nhánh (BranchProduct.IsActive == 1).</summary>
+    public bool IsOnSale { get; set; }
 
     // Số lượng
     public decimal OpeningStock { get; set; }
